@@ -2023,6 +2023,7 @@ function car27Paint(team, num, baseId, geo, FIN) {
   const mat = new THREE.MeshPhysicalMaterial(Object.assign({ color: team.c1, roughness: team.matte ? 0.5 : 0.3, metalness: 0.05, clearcoat: team.matte ? 0.1 : 0.9, clearcoatRoughness: 0.06 }, FIN || {}));
   liveryDesign(mat, team, baseId, geo);
   const D = car27Decals(team, num), prev = mat.onBeforeCompile, k0 = mat.customProgramCacheKey();
+  mat.userData.ownTex = [D.numT, D.spT]; // this car's own decal pictures (the shader uses them, not .map): freed with the car
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(mat, sh, r);
     sh.uniforms.uNumT = { value: D.numT }; sh.uniforms.uSpT = { value: D.spT };

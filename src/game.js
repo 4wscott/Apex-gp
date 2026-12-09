@@ -400,12 +400,9 @@ const App = {
   clearWorld() {
     if (!this.worldRoot) return;
     this.scene.remove(this.worldRoot);
-    const keepG = new Set(Object.values(GFX.geo)), keepM = new Set(Object.values(GFX.mats).flatMap((m) => (m.isMaterial ? [m] : Object.values(m))));
-    const keepT = new Set(); Object.values(GFX.tex).forEach((t) => { if (t && t.isTexture) keepT.add(t); else if (t && t.albedo) [t.albedo, t.normal, t.rough].forEach((x) => x && keepT.add(x)); });
-    this.worldRoot.traverse((o) => {
-      if (o.geometry && !keepG.has(o.geometry)) o.geometry.dispose();
-      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { if (!keepM.has(m)) { if (m.map && !keepT.has(m.map)) m.map.dispose(); m.dispose(); } });
-    });
+    // everything the session made, the parts detached from distant cars included (see disposeTree)
+    disposeTree(this.worldRoot);
+    for (const r of DETACHED) disposeTree(r); DETACHED.clear();
     this.worldRoot = null;
   },
   buildScene(T, todOverride) {
@@ -609,7 +606,7 @@ const App = {
   setupCockpit(car) {
     // the player's car swaps the simple wheel for the detailed one with a live display
     const m = car.mesh;
-    if (m.sw) m.swSpin.remove(m.sw.g); // replace the lightweight wheel with the full one (live display)
+    if (m.sw) { m.swSpin.remove(m.sw.g); disposeTree(m.sw.g); } // replace the lightweight wheel with the full one (live display); the old one is freed
     const sw = makeSteeringWheel(car.team); m.sw = sw;
     m.swSimple.forEach((o) => (o.visible = false));
     m.swSpin.add(sw.g);
@@ -1311,11 +1308,32 @@ function liteMaterials(root) {
 }
 // a distant car's driver and steering wheel (about 170 objects with the driver's skeleton) leave the scene graph, so
 // three.js doesn't work out their positions every frame for nothing; they go back when the car comes close
+const DETACHED = new Set(); // detached parts: still freed when the scene is cleared
+// free a part of the scene: geometry, materials and every picture they use (not just .map: normal, roughness, emissive...
+// and a car's own decals) and the drivers' skeleton data. The shared sets (GFX.geo / mats / tex) and cached pictures
+// (userData.keep) stay. Without this a phone ran out of graphics memory over a few sessions (about 35 pictures were left
+// behind each time)
+const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap', 'bumpMap', 'lightMap', 'clearcoatNormalMap', 'clearcoatMap', 'clearcoatRoughnessMap'];
+function disposeTree(root) {
+  const keepG = new Set(Object.values(GFX.geo)), keepM = new Set(Object.values(GFX.mats).flatMap((m) => (m.isMaterial ? [m] : Object.values(m))));
+  const keepT = new Set(); Object.values(GFX.tex).forEach((t) => { if (t && t.isTexture) keepT.add(t); else if (t && t.albedo) [t.albedo, t.normal, t.rough].forEach((x) => x && keepT.add(x)); });
+  root.traverse((o) => {
+    if (o.geometry && !keepG.has(o.geometry)) o.geometry.dispose();
+    if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
+    if (o.isLight && o.shadow && o.shadow.map) o.shadow.dispose(); // the sun's shadow map render target
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+      if (keepM.has(m)) return;
+      for (const k of TEX_SLOTS) { const t = m[k]; if (t && t.isTexture && !keepT.has(t) && !t.userData.keep) t.dispose(); }
+      for (const t of m.userData.ownTex || []) if (t && t.isTexture) t.dispose(); // a cloned material carries JSON copies here, not textures
+      m.dispose();
+    });
+  });
+}
 function farDetach(m, far) {
   for (const root of [m.avatar && m.avatar.root, m.sw && m.sw.g]) {
     if (!root) continue;
-    if (far && root.parent) { root.userData.home = root.parent; root.parent.remove(root); }
-    else if (!far && !root.parent && root.userData.home) root.userData.home.add(root);
+    if (far && root.parent) { root.userData.home = root.parent; root.parent.remove(root); DETACHED.add(root); }
+    else if (!far && !root.parent && root.userData.home) { root.userData.home.add(root); DETACHED.delete(root); }
   }
 }
 // split a car into what is always drawn (body, tyres, rims, ground shadow) and the small detail a distant car can do without
