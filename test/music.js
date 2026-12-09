@@ -1,6 +1,6 @@
 // Renders 60 s of the procedural music offline and reports levels per section (no speakers needed).
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP0='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0=require('./env.js').DIR;
 const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 (async()=>{const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']});const page=await br.newPage();
 const errs=[];page.on('pageerror',e=>errs.push(e.message));

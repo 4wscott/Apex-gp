@@ -1,6 +1,6 @@
 // Drives with the keyboard on a given URL and reports speed/steer, to check PC controls end to end.
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP0='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0=require('./env.js').DIR;
 const url=process.argv[2]||'local';
 const { open } = require('./visualbase.js');
 (async()=>{const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});

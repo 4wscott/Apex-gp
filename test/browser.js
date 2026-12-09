@@ -1,5 +1,5 @@
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP=require('./env.js').DIR;
 const three=fs.readFileSync(SP+'package/build/three.min.js','utf8');
 const page_html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 const steps=JSON.parse(process.argv[2]||'[]');

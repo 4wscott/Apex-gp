@@ -1,6 +1,6 @@
 // v3 Phase 5: two real players (PC host + iPhone guest) through the PeerJS broker: lobby, shared settings, race, drop-out, rematch
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP=require('./env.js').DIR;
 const html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 const args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-features=WebRtcHideLocalIpsWithMdns'];
 async function player(name,team,vp,touch,pre){const br=await chromium.launch({args});const ctx=await br.newContext({viewport:vp,hasTouch:touch,isMobile:touch});const page=await ctx.newPage();page.errs=[];page.on('pageerror',e=>page.errs.push(e.message));

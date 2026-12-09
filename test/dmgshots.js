@@ -1,7 +1,7 @@
 // close-ups of a damaged car (practice, standing still) from several angles, on the imported car body
 // usage: node test/dmgshots.js
 const fs = require('fs'), path = require('path'); const { chromium } = require('playwright');
-const SP = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/', OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP = require('./env.js').DIR, OUT = require('./env.js').DIR;
 const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') + '</body></html>';
 (async () => {
   const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

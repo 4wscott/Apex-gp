@@ -1,6 +1,6 @@
 // memory: replay storage stays one fixed block in a long session (phone and PC), replays still play, and a crash mid-session is noticed at the next launch
 const fs = require('fs'); const path = require('path'); const { chromium } = require('playwright');
-const SP0 = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0 = require('./env.js').DIR;
 const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') + '</body></html>';
 (async () => {
   const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });

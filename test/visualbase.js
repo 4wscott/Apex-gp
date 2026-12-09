@@ -5,7 +5,7 @@
 //   node test/visualbase.js compare base new   the new numbers against the old ones
 // Results go to the scratchpad: vb/<tag>/ (tag defaults to "base").
 const fs = require('fs'), path = require('path'); const { chromium } = require('playwright');
-const SP = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/', OUT0 = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/vb/';
+const SP = require('./env.js').DIR, OUT0 = require('./env.js').DIR + 'vb/';
 const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(process.env.HTML || path.join(__dirname, '../index.html'), 'utf8') + '</body></html>';
 const mode = process.argv[2] || 'perf', tag = process.argv[3] || 'base', OUT = OUT0 + tag + '/', mob = !!process.env.MOBILE;
 const TRACK_IDS = ['parco', 'silver', 'ardenne', 'riviera', 'serra', 'ile', 'sakhir', 'baia', 'nordhang', 'montealto', 'lakeside', 'lonestar'];

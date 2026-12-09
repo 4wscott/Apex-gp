@@ -1,7 +1,7 @@
 // free camera: a finger drag (phone) and a mouse drag (PC) swing the camera round the car, pinch / scroll zoom, and it
 // drifts back behind the car after letting go. usage: node test/orbit.js   (MOBILE=1 for a phone)
 const fs = require('fs'), path = require('path'); const { chromium } = require('playwright');
-const SP = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/', OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP = require('./env.js').DIR, OUT = require('./env.js').DIR;
 const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') + '</body></html>';
 const mob = !!process.env.MOBILE, tag = mob ? 'm' : 'pc';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };

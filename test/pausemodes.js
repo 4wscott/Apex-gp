@@ -1,6 +1,6 @@
 // Every mode: pause, open Settings, change camera + traction control live, back to the pause card, resume, then quit to the menu.
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP0='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0=require('./env.js').DIR;
 (async()=>{const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 for(const mode of ['race','practice','trial','career']){

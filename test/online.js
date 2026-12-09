@@ -1,6 +1,6 @@
 // two players in separate browser contexts, connected through the real PeerJS broker
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP=require('./env.js').DIR;
 const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 async function player(_,name,team){const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-features=WebRtcHideLocalIpsWithMdns']});const ctx=await br.newContext({viewport:{width:640,height:360}});const page=await ctx.newPage();page.errs=[];page.on('pageerror',e=>page.errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});

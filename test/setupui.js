@@ -1,7 +1,7 @@
 // The car setup screen: rows, presets, saved per circuit, applied to the car, the engineer's advice after a practice
 // lap, and locked once a race is under way. usage: node test/setupui.js
 const { chromium } = require('playwright'); const { open, start } = require('./visualbase.js');
-const OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/setup-';
+const OUT = require('./env.js').DIR + 'setup-';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };
 (async () => {
   const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

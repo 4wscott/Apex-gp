@@ -1,6 +1,6 @@
 // v3 Phase 2: sound. Unit checks for Doppler + ducking maths, and a scripted pass-by through the real audio graph.
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP0='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0=require('./env.js').DIR;
 const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 // maths: Doppler factor for +/-40 m/s closing
 const dop=(v)=>343/(343-v);console.log('doppler +40 m/s',dop(40).toFixed(3),'-40 m/s',dop(-40).toFixed(3),'(about one semitone up / down)');

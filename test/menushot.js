@@ -1,6 +1,6 @@
 // The menu showroom: the car and its driver, on a PC screen and a phone. usage: node test/menushot.js [tag]
 const { chromium } = require('playwright'); const { open } = require('./visualbase.js');
-const OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/menu-' + (process.argv[2] || 'new') + '-';
+const OUT = require('./env.js').DIR + 'menu-' + (process.argv[2] || 'new') + '-';
 (async () => {
   const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const views = (process.env.VIEWS || 'pc,phone').split(',');

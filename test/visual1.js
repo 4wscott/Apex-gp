@@ -3,7 +3,7 @@
 // usage: node test/visual1.js            (BRIGHT=0 skips the brightness part, which takes a few minutes)
 const fs = require('fs'); const { chromium } = require('playwright');
 const { open, start, PROBE } = require('./visualbase.js');
-const OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/v1-';
+const OUT = require('./env.js').DIR + 'v1-';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };
 const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const frames = (page, n = 3) => page.evaluate((n) => new Promise((ok) => { let k = 0; const f = () => (++k >= n ? ok() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);

@@ -3,7 +3,7 @@
 // building stands on the track, and takes eye-level shots at fixed spots for review (HTML=... for the old build).
 // usage: node test/visual23.js [tag]   (Q=quality, TRACKS=a,b,...)
 const { chromium } = require('playwright'); const { open, start } = require('./visualbase.js');
-const OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/v23-', tag = process.argv[2] || 'new', q = +(process.env.Q || 2);
+const OUT = require('./env.js').DIR + 'v23-', tag = process.argv[2] || 'new', q = +(process.env.Q || 2);
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };
 const SPOTS = { riviera: [0.2, 0.45, 0.66], montealto: [0.3, 0.6], parco: [0.13, 0.55], ardenne: [0.12, 0.38, 0.62], serra: [0.2, 0.7], lakeside: [0.35, 0.88], baia: [0.4], lonestar: [0.1, 0.4] };
 (async () => {

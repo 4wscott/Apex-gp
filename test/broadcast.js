@@ -1,7 +1,7 @@
 // Broadcast replays and live TV: the director's stories and cameras, the name strip and gap, highlights, and
 // "Watch on TV" (the AI drives your car while the director films). usage: node test/broadcast.js
 const { chromium } = require('playwright'); const { open, start } = require('./visualbase.js');
-const OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/tv-';
+const OUT = require('./env.js').DIR + 'tv-';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };
 (async () => {
   const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

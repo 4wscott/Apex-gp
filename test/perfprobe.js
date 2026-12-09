@@ -1,7 +1,7 @@
 // where a race frame's time goes (script side): physics steps, visuals, HUD, the render call. Compare two builds:
 // node test/perfprobe.js path/to/index.html [quality]
 const fs = require('fs'), path = require('path'); const { chromium } = require('playwright');
-const SP = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP = require('./env.js').DIR;
 const src = process.argv[2] || path.join(__dirname, '../index.html'), q = +(process.argv[3] || 2);
 const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(src, 'utf8') + '</body></html>';
 (async () => {

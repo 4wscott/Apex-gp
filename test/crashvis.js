@@ -1,7 +1,7 @@
 // a real 120 km/h crash into a wall: pieces fly off and stay on the track, a broken corner loses its wheel, sparks,
 // the crash sound is called. Screenshots mid-crash and after. usage: node test/crashvis.js
 const fs = require('fs'), path = require('path'); const { chromium } = require('playwright');
-const SP = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/', OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP = require('./env.js').DIR, OUT = require('./env.js').DIR;
 const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') + '</body></html>';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };
 (async () => {

@@ -1,7 +1,7 @@
 // the installed-app build (site/) served over http: assets load from a/, a race starts, and after one visit it works offline
 // usage: (cd site && python3 -m http.server 8766) & node test/sitecheck.js
 const fs = require('fs'); const { chromium } = require('playwright');
-const SP0 = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0 = require('./env.js').DIR;
 (async () => {
   const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await br.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });

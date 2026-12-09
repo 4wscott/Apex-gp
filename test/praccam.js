@@ -1,6 +1,6 @@
 // practice: does C / the Cam button change the camera?
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP0='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0=require('./env.js').DIR;
 (async()=>{const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 for(const touch of [false,true]){
 const ctx=await br.newContext({viewport:touch?{width:844,height:390}:{width:1280,height:720},hasTouch:touch,isMobile:touch});const page=await ctx.newPage();

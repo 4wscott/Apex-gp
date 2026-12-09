@@ -1,7 +1,7 @@
 // what a race frame asks of the graphics chip at each quality level: draw calls, triangles, shadow and effect passes,
 // lights, textures, the biggest scene parts. usage: node test/gfxaudit.js [quality...]
 const fs = require('fs'), path = require('path'); const { chromium } = require('playwright');
-const SP = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP = require('./env.js').DIR;
 const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') + '</body></html>';
 (async () => {
   for (const q of (process.argv.slice(2).length ? process.argv.slice(2) : ['0', '1', '2']).map(Number)) {

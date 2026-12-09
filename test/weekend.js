@@ -1,7 +1,7 @@
 // Race weekends: a full Grand Prix weekend (practice, Q1-Q3, race) with parc fermé, and a career weekend.
 // usage: node test/weekend.js
 const { chromium } = require('playwright'); const { open } = require('./visualbase.js');
-const OUT = '/tmp/claude-0/-home-user-apex-gp/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/wk-';
+const OUT = require('./env.js').DIR + 'wk-';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + msg); if (!c) fails++; };
 const waitRace = (page) => page.waitForFunction(() => App.session && App.session.race && App.worldRoot, null, { timeout: 240000 });
 // drive the player's car with the AI until n more laps are done (fast, without rendering)

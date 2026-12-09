@@ -1,6 +1,6 @@
 // Writes music.wav and engine.wav (rendered offline in the browser) to the scratchpad for listening.
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
-const SP0='/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/', OUT=process.argv[2]||SP0;
+const SP0=require('./env.js').DIR, OUT=process.argv[2]||SP0;
 const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
 function wav(file,ch,SR){const n=ch[0].length,buf=Buffer.alloc(44+n*4);buf.write('RIFF',0);buf.writeUInt32LE(36+n*4,4);buf.write('WAVEfmt ',8);buf.writeUInt32LE(16,16);buf.writeUInt16LE(1,20);buf.writeUInt16LE(2,22);buf.writeUInt32LE(SR,24);buf.writeUInt32LE(SR*4,28);buf.writeUInt16LE(4,32);buf.writeUInt16LE(16,34);buf.write('data',36);buf.writeUInt32LE(n*4,40);for(let i=0;i<n;i++)for(let c=0;c<2;c++)buf.writeInt16LE(Math.max(-32767,Math.min(32767,Math.round(ch[c][i]*32767))),44+i*4+c*2);fs.writeFileSync(file,buf);}
 (async()=>{const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});const page=await br.newPage();

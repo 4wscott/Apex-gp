@@ -1,7 +1,7 @@
 // renders the same driver / helmet / pit crew shots from a given build, for before-and-after comparison
 // usage: node test/peoplecheck.js path/to/index.html outPrefix
 const fs = require('fs'); const path = require('path'); const { chromium } = require('playwright');
-const SP0 = '/tmp/claude-0/-home-user/08ac67dc-84d5-5534-8a2f-b2fb411fe5b9/scratchpad/';
+const SP0 = require('./env.js').DIR;
 const src = process.argv[2] || path.join(__dirname, '../index.html'), out = process.argv[3] || SP0 + 'people-';
 const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>' + fs.readFileSync(src, 'utf8') + '</body></html>';
 (async () => {
