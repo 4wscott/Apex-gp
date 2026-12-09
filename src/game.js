@@ -1122,7 +1122,7 @@ const App = {
       if (m.avatar) m.avatar.root.visible = c === P || far < lod;
       // the 173k-triangle body only for your own car (and the car a replay follows): the 25k body looks the same from the cockpit or chase
       if (m.modelBody && m.modelBody.userData.lod) { const li = c === P || c === this.rpFocus ? 0 : 1; for (const pm of m.modelBody.userData.parts || [m.modelBody]) pm.geometry = pm.userData.lod[li]; } // the detailed body only close up (closer still on Low and Medium)
-      if (c === P || far < Math.min(150, lod)) updateArms(m);
+      if (c === P || (!m.isFar && far < Math.min(150, lod))) updateArms(m); // only where the driver is drawn
       // active aero: flaps open in X-mode
       const fl = c.aeroX ? 1 : 0; m.aeroT = lerp(m.aeroT || 0, fl, Math.min(1, dt * 8));
       m.flapPivot.rotation.z = -0.45 + m.aeroT * 0.38;
@@ -1137,7 +1137,7 @@ const App = {
       // that sets visibility each frame fights it
       if (m.detail) {
         const d0 = c === P ? 0 : dx0(c, P), fd = (IS_TOUCH ? [12, 15, 18, 22] : [20, 30, 40, 40])[settings.quality] || 40, far = m.isFar ? d0 > fd * 0.8 : d0 > fd, noSh = m.noShadow ? d0 > 60 : d0 > 75; // detail drops sooner on Low and Medium
-        if (far !== !!m.isFar) { m.isFar = far; for (const o of m.detail) o.layers.set(far ? 1 : 0); }
+        if (far !== !!m.isFar) { m.isFar = far; for (const o of m.detail) o.layers.set(far ? 1 : 0); farDetach(m, far); }
         if (noSh !== !!m.noShadow) { m.noShadow = noSh; for (const o of m.shadowed) o.castShadow = !noSh; }
       }
       m.frontWingOk = c.wingHealth;
@@ -1249,7 +1249,7 @@ const App = {
       Wl.leds.forEach((m, k) => (m.emissiveIntensity = flash ? (k >= 10 ? 4 : 0) : k < lit ? 3.5 : 0));
       Wl.flags.forEach((m) => (m.emissiveIntensity = P.overtakeOn && P.overtakeAvail ? 3 : P.overtakeAvail ? 1 : 0));
       Wl.rotaries[0].rotation.z = -(P.ersMode - 1) * 0.6; Wl.rotaries[2].rotation.z = -(P.bias - 0.56) * 12;
-      Wl.t += dt; if (mode !== 'far' && Wl.t > 0.05) { Wl.t = 0; drawWheelDisplay(Wl, P, race); }
+      Wl.t += dt; if ((mode === 'cockpit' || mode === 'tcam') && Wl.t > 0.05) { Wl.t = 0; drawWheelDisplay(Wl, P, race); } // only where the screen can be seen (a 512 x 256 picture uploaded 20 times a second)
     }
     // audio: player + the closest other car
     let other = null, best = 60;
@@ -1313,6 +1313,15 @@ function liteMaterials(root) {
     };
     o.material = Array.isArray(o.material) ? o.material.map(conv) : conv(o.material);
   });
+}
+// a distant car's driver and steering wheel (about 170 objects with the driver's skeleton) leave the scene graph, so
+// three.js doesn't work out their positions every frame for nothing; they go back when the car comes close
+function farDetach(m, far) {
+  for (const root of [m.avatar && m.avatar.root, m.sw && m.sw.g]) {
+    if (!root) continue;
+    if (far && root.parent) { root.userData.home = root.parent; root.parent.remove(root); }
+    else if (!far && !root.parent && root.userData.home) root.userData.home.add(root);
+  }
 }
 // split a car into what is always drawn (body, tyres, rims, ground shadow) and the small detail a distant car can do without
 function carDetailLOD(m) {
@@ -1508,6 +1517,15 @@ function groundUnder(T, x, y) {
 }
 
 // ---- HUD --------------------------------------------------------------------
+// HUD writes: each element is looked up once, and only written when what it shows changes (every write makes the
+// browser redo style and layout work, which costs on a phone even when the text is the same)
+const HUD_EL = new Map();
+function hudEl(sel) { let e = HUD_EL.get(sel); if (!e || !e.isConnected) { e = document.querySelector(sel); HUD_EL.set(sel, e); } return e; }
+function hudText(sel, v) { const e = hudEl(sel); if (!e) return; v = String(v); if (e.textContent !== v) e.textContent = v; }
+function hudHidden(sel, v) { const e = hudEl(sel); if (e && e.hidden !== !!v) e.hidden = !!v; }
+function hudHTML(sel, v) { const e = hudEl(sel); if (e && e._hudHTML !== v) { e._hudHTML = v; e.innerHTML = v; } }
+function hudSet(sel, key, v) { const e = hudEl(sel); if (e && e[key] !== v) e[key] = v; }
+function hudStyle(sel, prop, v) { const e = hudEl(sel); if (!e) return; const m = e._hudSt || (e._hudSt = {}); if (m[prop] !== v) { m[prop] = v; e.style[prop] = v; } }
 const Hud = {
   delta: null, lastFlash: 0,
   // the damage diagram: a top view of the car, each part green / yellow / red (a flat tyre blinks); hidden while the car is fine
@@ -1578,7 +1596,7 @@ const Hud = {
   update(dt, S, inp) {
     const race = S.race, P = race.player;
     // minimap every frame
-    const mc = $('#minimap'), g = mc.getContext('2d');
+    const mc = hudEl('#minimap'), g = mc.getContext('2d');
     g.clearRect(0, 0, mc.width, mc.height); g.drawImage(this.mapBase, 0, 0, mc.width, mc.height);
     const k = mc.width / this.mapBase.width;
     for (const c of race.cars) {
@@ -1597,35 +1615,35 @@ const Hud = {
     }
     this.t += dt; if (this.t < 0.08) return; this.t = 0;
     const kmh = Math.max(0, P.vx * 3.6);
-    $('#h-speed').textContent = Math.round(settings.units === 'mph' ? kmh / 1.609 : kmh);
-    $('#h-unit').textContent = settings.units === 'mph' ? 'mph' : 'km/h';
-    $('#h-gear').textContent = P.reverse ? 'R' : P.gear;
-    $('#h-rpm').style.transform = `scaleX(${clamp((P.rpm - 4000) / (P.p.redline - 4000), 0, 1)})`;
-    $('#h-rpm').classList.toggle('shift', P.rpm > P.p.redline - 400);
-    $('#h-ers').style.transform = `scaleX(${P.soc / SOC_MAX})`;
-    $('#h-ers').classList.toggle('ot', P.overtakeOn && P.overtakeAvail);
-    $('#h-ersmode').textContent = ERS_MODES[P.ersMode].name;
-    $('#h-bias').textContent = (P.bias * 100).toFixed(1) + '%';
-    $('#h-aero').textContent = P.aeroX ? 'X-mode' : 'Z-mode'; $('#h-aero').classList.toggle('on', P.aeroX);
-    $('#h-aero').classList.toggle('avail', !P.aeroX && race.track.aeroZone[P.idx] === 1);
-    $('#h-ot').hidden = !P.overtakeAvail; $('#h-ot').classList.toggle('on', P.overtakeOn);
-    $('#h-tc').textContent = ['Off', 'Med', 'Full'][P.assist.tc]; $('#h-abs').textContent = P.assist.abs ? 'On' : 'Off';
+    hudText('#h-speed', Math.round(settings.units === 'mph' ? kmh / 1.609 : kmh));
+    hudText('#h-unit', settings.units === 'mph' ? 'mph' : 'km/h');
+    hudText('#h-gear', P.reverse ? 'R' : P.gear);
+    hudStyle('#h-rpm', 'transform', `scaleX(${clamp((P.rpm - 4000) / (P.p.redline - 4000), 0, 1).toFixed(2)})`); // in 1 % steps: written only when it visibly moves
+    hudEl('#h-rpm').classList.toggle('shift', P.rpm > P.p.redline - 400);
+    hudStyle('#h-ers', 'transform', `scaleX(${(P.soc / SOC_MAX).toFixed(2)})`);
+    hudEl('#h-ers').classList.toggle('ot', P.overtakeOn && P.overtakeAvail);
+    hudText('#h-ersmode', ERS_MODES[P.ersMode].name);
+    hudText('#h-bias', (P.bias * 100).toFixed(1) + '%');
+    hudText('#h-aero', P.aeroX ? 'X-mode' : 'Z-mode'); hudEl('#h-aero').classList.toggle('on', P.aeroX);
+    hudEl('#h-aero').classList.toggle('avail', !P.aeroX && race.track.aeroZone[P.idx] === 1);
+    hudHidden('#h-ot', !P.overtakeAvail); hudEl('#h-ot').classList.toggle('on', P.overtakeOn);
+    hudText('#h-tc', ['Off', 'Med', 'Full'][P.assist.tc]); hudText('#h-abs', P.assist.abs ? 'On' : 'Off');
     const tcol = (t) => (t < 80 ? '#4aa3ff' : t > 118 ? '#ff4d4d' : '#2bd46a');
-    $('#h-tf').style.background = tcol(P.tempF); $('#h-tr').style.background = tcol(P.tempR);
-    $('#h-tft').textContent = P.tempF.toFixed(0) + '°'; $('#h-trt').textContent = P.tempR.toFixed(0) + '°';
-    $('#h-wear').innerHTML = `${COMPOUNDS[P.compound].name} ${Math.round((1 - P.wear) * 100)}%${P.pitReq ? `<span class="h-box">BOX → ${COMPOUNDS[P.pitReq].name}</span>` : ''}${S.race.env.wet > 0.05 ? `<span class="h-box wet">Track ${Math.round(S.race.env.wet * 100)}% wet</span>` : ''}`; $('#h-wear').style.color = COMPOUNDS[P.compound].color;
-    $('#h-wing').hidden = true; Hud.damage(P);
-    $('#h-ba').hidden = !P.assisting; $('#h-pitlane').hidden = !P.pit; $('#h-boxreq').hidden = !P.pitReq || !!P.pit;
-    if (P.pitReq && !P.pit) $('#h-boxreq').textContent = `BOX THIS LAP · ${this.touchOn ? 'PIT' : 'M / PIT'} to cancel`;
-    { const r = S.race, el = $('#h-vsc'); el.hidden = !r.vsc && !r.sc;
+    hudStyle('#h-tf', 'background', tcol(P.tempF)); hudStyle('#h-tr', 'background', tcol(P.tempR));
+    hudText('#h-tft', P.tempF.toFixed(0) + '°'); hudText('#h-trt', P.tempR.toFixed(0) + '°');
+    hudHTML('#h-wear', `${COMPOUNDS[P.compound].name} ${Math.round((1 - P.wear) * 100)}%${P.pitReq ? `<span class="h-box">BOX → ${COMPOUNDS[P.pitReq].name}</span>` : ''}${S.race.env.wet > 0.05 ? `<span class="h-box wet">Track ${Math.round(S.race.env.wet * 100)}% wet</span>` : ''}`); hudStyle('#h-wear', 'color', COMPOUNDS[P.compound].color);
+    hudHidden('#h-wing', true); Hud.damage(P);
+    hudHidden('#h-ba', !P.assisting); hudHidden('#h-pitlane', !P.pit); hudHidden('#h-boxreq', !P.pitReq || !!P.pit);
+    if (P.pitReq && !P.pit) hudText('#h-boxreq', `BOX THIS LAP · ${this.touchOn ? 'PIT' : 'M / PIT'} to cancel`);
+    { const r = S.race, el = hudEl('#h-vsc'); el.hidden = !r.vsc && !r.sc;
       if (r.vsc) el.textContent = `VSC ≤ ${Math.round(r.vscCap(P) * (settings.units === 'mph' ? 2.237 : 3.6))}`;
       else if (r.sc) { const k = r.sc.order.indexOf(P), ahead = k <= 0 ? r.sc : r.sc.order[k - 1], gap = ahead.dist - P.dist; el.textContent = `SAFETY CAR · ${k <= 0 ? 'SC' : ahead.driver.abbr || ahead.driver.code} ${Math.max(0, Math.round(gap))} m`; } }
-    $('#h-lap').textContent = race.mode === 'race' ? `${clamp(P.lap, 1, race.laps)}/${race.laps}` : race.mode === 'practice' ? `${Math.max(1, P.lap)} · ∞` : String(Math.max(1, P.lap));
-    $('#h-time').textContent = P.lap >= 1 ? fmtTime(lapT) : race.mode !== 'race' ? 'Out lap' : race.phase === 'green' && race.greenT > 0 ? fmtTime(race.greenT) : '0:00.000'; // the race clock runs from lights out
-    $('#h-time').classList.toggle('invalid', race.mode !== 'race' && !P.lapValid && P.lap >= 1);
-    $('#h-delta').textContent = this.delta === null ? '' : (this.delta < 0 ? '-' : '+') + Math.abs(this.delta).toFixed(2);
-    $('#h-delta').className = this.delta === null ? '' : this.delta < 0 ? 'good' : 'bad';
-    $('#h-pos').textContent = race.mode === 'race' ? `P${race.standings().indexOf(P) + 1}` : Weekend.hudLabel(race) || (race.quali ? 'Qualifying' : race.mode === 'practice' ? 'Practice' : 'Time trial');
+    hudText('#h-lap', race.mode === 'race' ? `${clamp(P.lap, 1, race.laps)}/${race.laps}` : race.mode === 'practice' ? `${Math.max(1, P.lap)} · ∞` : String(Math.max(1, P.lap)));
+    hudText('#h-time', P.lap >= 1 ? fmtTime(lapT) : race.mode !== 'race' ? 'Out lap' : race.phase === 'green' && race.greenT > 0 ? fmtTime(race.greenT) : '0:00.000'); // the race clock runs from lights out
+    hudEl('#h-time').classList.toggle('invalid', race.mode !== 'race' && !P.lapValid && P.lap >= 1);
+    hudText('#h-delta', this.delta === null ? '' : (this.delta < 0 ? '-' : '+') + Math.abs(this.delta).toFixed(2));
+    hudSet('#h-delta', 'className', this.delta === null ? '' : this.delta < 0 ? 'good' : 'bad');
+    hudText('#h-pos', race.mode === 'race' ? `P${race.standings().indexOf(P) + 1}` : Weekend.hudLabel(race) || (race.quali ? 'Qualifying' : race.mode === 'practice' ? 'Practice' : 'Time trial'));
     // sectors in progress
     const secs = $$('.sec');
     secs.forEach((el, i) => {
@@ -1635,7 +1653,7 @@ const Hud = {
       else if (P.sector < i) el.className = 'sec';
     });
     // start lights overlay
-    const lb = $('#lightsbar');
+    const lb = hudEl('#lightsbar');
     document.body.classList.toggle('starting', race.mode === 'race' && (race.phase !== 'green' || race.greenT < 1.5) && !Replay.on);
     if (race.mode === 'race' && race.phase !== 'green') { lb.hidden = false; $$('.lamp', lb).forEach((l, i) => l.classList.toggle('on', race.lightsOn > i)); }
     else if (race.greenT > 1.5) lb.hidden = true; else $$('.lamp', lb).forEach((l) => l.classList.remove('on'));
@@ -1654,7 +1672,7 @@ const Hud = {
         if (me < k) for (let i = 0; i < k; i++) show[i] = 1;
         else { for (let i = 0; i < top; i++) show[i] = 1; const a0 = Math.max(top, Math.min(N - w, me - ((w - 1) >> 1))); for (let i = a0; i < a0 + w; i++) show[i] = 1; divAt = a0; }
       }
-      $('#tower-wrap').classList.toggle('open', open && N > cap); $('#tower-wrap').classList.toggle('folded', !open && N > Math.min(cap, 8));
+      hudEl('#tower-wrap').classList.toggle('open', open && N > cap); hudEl('#tower-wrap').classList.toggle('folded', !open && N > Math.min(cap, 8));
       if (divAt > 0) { if (this.tdiv.nextSibling !== this.rows[divAt]) this.rows[divAt].before(this.tdiv); } else if (this.tdiv.parentNode) this.tdiv.remove();
       st.forEach((c, i) => {
         const r = this.rows[i]; r.classList.toggle('me', c === P); r.style.display = show[i] ? '' : 'none';
@@ -1676,11 +1694,11 @@ const Hud = {
     }
     // dashboard visibility per camera
     const showDash = settings.hud === 'full' || (settings.hud === 'auto' && S.camMode !== 'cockpit');
-    $('#dash').classList.toggle('compact', !showDash);
-    $('#h-device').textContent = MouseWheel.used && settings.mouseSteer !== 'off' ? 'Mouse wheel' : { keyboard: 'Keyboard', gamepad: 'Gamepad', wheel: 'Wheel' }[App.input.lastDevice];
+    hudEl('#dash').classList.toggle('compact', !showDash);
+    hudText('#h-device', MouseWheel.used && settings.mouseSteer !== 'off' ? 'Mouse wheel' : { keyboard: 'Keyboard', gamepad: 'Gamepad', wheel: 'Wheel' }[App.input.lastDevice]);
     // banners expire
-    const bn = $('#banner'); if (bn.dataset.until && performance.now() > +bn.dataset.until) { bn.hidden = true; bn.dataset.until = ''; }
-    const fl = $('#flash'); if (fl.dataset.until && performance.now() > +fl.dataset.until) { fl.hidden = true; fl.dataset.until = ''; }
+    const bn = hudEl('#banner'); if (bn.dataset.until && performance.now() > +bn.dataset.until) { bn.hidden = true; bn.dataset.until = ''; }
+    const fl = hudEl('#flash'); if (fl.dataset.until && performance.now() > +fl.dataset.until) { fl.hidden = true; fl.dataset.until = ''; }
   },
   lapDone(e, race) {
     const P = race.player;

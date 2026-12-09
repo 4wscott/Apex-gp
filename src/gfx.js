@@ -2502,7 +2502,7 @@ function makeCar(team0, num, G2, mats, compound = 'M', hero = false, livery = nu
     avatar = makeAvatar(team, body); shoulders.visible = false;
     // a proper F1 wheel and gloves for every driver; the model's own bare hands are hidden
     sw = makeSteeringWheel(team, true); swSimple.forEach((o) => (o.visible = false)); swSpin.add(sw.g);
-    if (!hero) bakeMerge(sw.g); // other cars: the wheel and gloves as one shape (about 40 draws down to 1)
+    if (!hero) bakeMerge(sw.g, sw.wrists); // other cars: the wheel and gloves as one shape (about 40 draws down to 1; the arms still aim at the wrists)
     if (avatar.hands) avatar.hands.visible = false;
     arms.forEach((a, i) => { a.fore.visible = a.upper.visible = false; if (a.elb) a.elb.visible = false; a.hand = sw.wrists[i]; a.hand.userData.wrist = true; });
   }
@@ -2562,9 +2562,11 @@ function makeGlove(sd, team) {
 // weld every still part under a group into one shape (each part keeps its colour, baked into the vertices): one draw
 // instead of dozens. Used for the other cars' steering wheels, which nobody sees up close. The original parts stay in
 // the hierarchy, hidden, so anything that aims at them (the arms at the wrists) still works.
-function bakeMerge(root) {
+// keep: objects that must stay in the tree (something aims at them); every other merged part is taken out of the scene
+// graph, so it costs nothing per frame (a rival car's wheel was 80 hidden objects)
+function bakeMerge(root, keep = []) {
   root.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), parts = [];
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), parts = [], merged = [];
   root.traverse((o) => {
     if (!o.isMesh || o.isSkinnedMesh || !o.visible) return;
     for (let p = o.parent; p && p !== root; p = p.parent) if (!p.visible) return;
@@ -2576,11 +2578,17 @@ function bakeMerge(root) {
     const c = m.map ? new THREE.Color(0x1d1f23) : m.color ? m.color.clone() : new THREE.Color(0xffffff); // textured parts are the carbon
     if (m.emissive && m.emissiveIntensity) c.add(m.emissive.clone().multiplyScalar(Math.min(1, m.emissiveIntensity * 0.4)));
     const n = g.attributes.position.count, col = new Float32Array(n * 3); for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); parts.push(g); o.visible = false;
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); parts.push(g); o.visible = false; merged.push(o);
   });
   if (!parts.length) return null;
   const mesh = new THREE.Mesh(mergeGeometries(parts, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 }));
-  parts.forEach((g) => g.dispose()); root.add(mesh); return mesh;
+  parts.forEach((g) => g.dispose()); root.add(mesh);
+  // prune: the merged parts (unless they hold something to keep), then any group left empty
+  const hold = new Set(); for (const k of keep) for (let p = k; p && p !== root; p = p.parent) hold.add(p);
+  for (const o of merged) if (!hold.has(o) && o.parent) o.parent.remove(o);
+  const empty = (o) => { for (const c of o.children.slice()) empty(c); if (o !== root && o !== mesh && !hold.has(o) && !o.children.length && !o.isMesh && o.parent) o.parent.remove(o); };
+  empty(root);
+  return mesh;
 }
 function makeSteeringWheel(team, lite = false) {
   const g = new THREE.Group(), face = new THREE.Group(); face.rotation.y = -Math.PI / 2; g.add(face);
