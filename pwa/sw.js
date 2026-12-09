@@ -10,11 +10,17 @@ const ASSETS = __ASSETS__;
 self.addEventListener('install', (e) => {
   e.waitUntil(Promise.all([
     caches.open(PAGE).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'no-cache' })))),
-    caches.open(HQ).then(async (c) => { for (const u of ASSETS) if (!(await c.match(u))) await c.add(u).catch(() => {}); }),
+    // six at a time (one after another was slow on a phone's first install); files already kept are skipped
+    caches.open(HQ).then(async (c) => { const todo = []; for (const u of ASSETS) if (!(await c.match(u))) todo.push(u); const run = async () => { while (todo.length) await c.add(todo.shift()).catch(() => {}); }; await Promise.all([run(), run(), run(), run(), run(), run()]); }),
   ]).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== PAGE && k !== LIBS && k !== HQ).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  // old caches go, and so do the game files an earlier build used that this one doesn't (each changed model, sound or
+  // texture used to stay in the phone's storage for good); the high-resolution pack (hq/) is left alone
+  const keep = new Set(ASSETS.map((u) => new URL(u, self.registration.scope).href));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== PAGE && k !== LIBS && k !== HQ).map((k) => caches.delete(k))))
+    .then(() => caches.open(HQ)).then(async (c) => { for (const req of await c.keys()) if (req.url.includes('/a/') && !keep.has(req.url)) await c.delete(req); })
+    .then(() => self.clients.claim()));
 });
 self.addEventListener('message', (e) => { if (e.data === 'build') e.source && e.source.postMessage({ build: BUILD }); });
 
