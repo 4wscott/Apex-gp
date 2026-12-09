@@ -8,7 +8,7 @@ const QUALITY = ['Low', 'Medium', 'High', 'Ultra'];
 const DEFAULTS = {
   mode: 'race', compound: 'M', track: 'parco', team: 'ardent', driver: 'PRI', laps: 5, opponents: 21, aiPace: 0.96, grid: 'mid',
   tc: 2, abs: true, autoGear: true, steerAssist: true, wheelAssist: false, aeroAuto: true, line: 'corners',
-  quality: 2, fov: 56, touch: 'auto', touchSteer: 'buttons', tiltInvert: false, touchSens: 1, touchSize: 'M', touchLayout: 'split', analogPedals: true, haptics: true, touchAssist: true, mirrors: true, volume: 0.7, music: 0.55, musicRace: 'quiet', musicSource: 'youtube', autoRes: false, showPerf: false, rumbleLevel: 'strong', sfx: 1, voiceVol: 0.9, stab: 1, brakeAssist: false, damage: 'real', mouseSteer: 'grab', mouseSens: 1, tod: 'auto', heat: false, lens: true, mwHints: 0, weekend: 'race', pracLen: 10, ao: true, triggerRumble: true, wheelFfb: 0.7, wheelDamp: 0.3, wheelInvert: false, setupWing: 0, setupBias: 56, setupPress: 'mid', setupGear: 'mid', radio: 'voice', ytUrl: '', ytList: 'random', traffic: 0, weather: 'dry', units: 'kmh', camera: 'cockpit', deadzone: 0.06, linearity: 1.4, hud: 'auto',
+  quality: 2, fov: 56, touch: 'auto', touchSteer: 'buttons', tiltInvert: false, touchSens: 1, touchSize: 'M', touchLayout: 'split', analogPedals: true, haptics: true, touchAssist: true, mirrors: true, volume: 0.7, autoRes: false, showPerf: false, rumbleLevel: 'strong', sfx: 1, voiceVol: 0.9, stab: 1, brakeAssist: false, damage: 'real', mouseSteer: 'grab', mouseSens: 1, tod: 'auto', heat: false, lens: true, mwHints: 0, weekend: 'race', pracLen: 10, ao: true, triggerRumble: true, wheelFfb: 0.7, wheelDamp: 0.3, wheelInvert: false, setupWing: 0, setupBias: 56, setupPress: 'mid', setupGear: 'mid', radio: 'voice', traffic: 0, weather: 'dry', units: 'kmh', camera: 'cockpit', deadzone: 0.06, linearity: 1.4, hud: 'auto',
 };
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const IS_PHONE = IS_TOUCH && Math.min(screen.width, screen.height) < 600;
@@ -18,8 +18,8 @@ const settings = Object.assign({}, DEFAULTS, store.get('settings', {}));
 // v2: arrow buttons became the default phone steering
 if ((settings.v || 1) < 2) { settings.touchSteer = 'buttons'; settings.v = 2; }
 // v3: High graphics by default everywhere, music from a YouTube playlist
-settings.musicSource = 'off'; // the music options were removed
-if (settings.v < 3) { settings.quality = 2; if (settings.musicSource === 'game') settings.musicSource = 'youtube'; settings.v = 3; }
+delete settings.music; delete settings.musicRace; delete settings.musicSource; delete settings.ytUrl; delete settings.ytList; // the music options were removed
+if (settings.v < 3) { settings.quality = 2; settings.v = 3; }
 if (settings.v < 4) { settings.quality = Math.max(2, settings.quality); settings.autoRes = false; settings.v = 4; }
 if (settings.v < 5) settings.v = 5;
 if (settings.v < 6) { if (!IS_TOUCH && settings.quality === 3) settings.quality = 2; settings.v = 6; } // High by default: smooth first
@@ -82,7 +82,6 @@ const App = {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 30000);
     this.input = new Input(); this.audio = new AudioEngine();
-    this.music = new Music(this.audio);
     // browsers only allow sound after a tap or key press: start the menu music on the first one
     const wake = () => { applyAudioSession(); this.audio.fxVol = settings.sfx ?? 1; this.audio.start(); this.audio.setVolume(settings.volume); };
     // unlock on every kind of gesture until the audio is really running (iOS only accepts touchend/click)
@@ -1279,21 +1278,17 @@ const App = {
   },
 };
 
-// with the player's own music (Spotify, Apple Music...) the game's sounds mix in instead of stopping it (iOS 17+ Safari)
 // iPhone: web audio is muted by the silent switch unless the page asks for media playback. iOS 17+ has
 // navigator.audioSession; older iOS switches category when an <audio> element plays, so a silent loop is started.
 const applyAudioSession = () => {
-  const own = settings.musicSource === 'own';
-  try { if (navigator.audioSession) navigator.audioSession.type = own ? 'ambient' : 'playback'; } catch (e) { /* not supported */ }
-  if (own || !/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || !('ontouchend' in document)) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* not supported */ }
+  if (!/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || !('ontouchend' in document)) return;
   if (!window.__silentAudio) {
     const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.loop = true; a.setAttribute('playsinline', ''); a.volume = 0.01;
     window.__silentAudio = a;
   }
   window.__silentAudio.play().catch(() => {});
 };
-// music level while racing, relative to the menu
-const raceMusic = () => ({ off: 0, quiet: 0.35, full: 1 }[settings.musicRace] ?? 0.35);
 const dx0 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 // Low (built-in graphics): the clear-coated physical paint becomes plain standard paint (one shading layer instead of
 // two), and only cars cast shadows. Copies are shared, so each material is converted once.
@@ -2113,7 +2108,7 @@ const Menu = {
     const range = (id, key, fmt, scale = 1) => {
       if (!$(id)) return;
       const el = $(id); el.value = settings[key] * scale;
-      const out = $(id + '-out'); const upd = () => { settings[key] = +el.value / scale; out.textContent = fmt(settings[key]); saveSettings(); if (key === 'volume') App.audio.setVolume(settings.volume); if (key === 'sfx') App.audio.setFx(settings.sfx); if (key === 'music') App.music.setLevel(settings.music); if (this.sync) this.sync(); if (App.session && /^setup/.test(key)) { clearTimeout(this.liveT); this.liveT = setTimeout(() => App.applyLive(key), 250); } };
+      const out = $(id + '-out'); const upd = () => { settings[key] = +el.value / scale; out.textContent = fmt(settings[key]); saveSettings(); if (key === 'volume') App.audio.setVolume(settings.volume); if (key === 'sfx') App.audio.setFx(settings.sfx); if (this.sync) this.sync(); };
       el.addEventListener('input', upd); out.textContent = fmt(settings[key]);
     };
     range('#laps', 'laps', (v) => `${v} laps`); range('#opps', 'opponents', (v) => `${v} cars`); range('#traffic', 'traffic', (v) => (v ? `${v} cars` : 'None')); range('#aipace', 'aiPace', (v) => `${Math.round(v * 100)}%`, 100);
@@ -2374,5 +2369,5 @@ function drawMiniMap(canvas, T) {
 }
 
 applyRoster(store.get('roster', null));
-window.App = App; window.FFB = FFB; window.Setup = Setup; window.Weekend = Weekend; window.SETUP_STD = SETUP_STD; window.roadZ = roadZ; window.roadAt = roadAt; window.trackDistance = trackDistance; window.Hud = Hud; window.Replay = Replay; window.Tilt = Tilt; window.HDRI_BUF = HDRI_BUF; window.Pads = Pads; window.Radio = Radio; window.Weekend = Weekend; window.GFX = GFX; window.Career = Career; window.CareerGoals = CareerGoals; window.Champ = Champ; window.Ach = Ach; window.ACH = ACH; window.Podium = Podium; window.MouseWheel = MouseWheel; window.THREE = THREE; window.TEAMS = TEAMS; window.teamStats = teamStats; window.SIM = { AIDriver, Race, Car, TRACKS, settings, COMPOUNDS }; window.collideCarsT = collideCars; window.Menu = Menu; window.AUDIO = { AudioEngine, Music }; window.Net = Net; window.PitCrew = PitCrew; window.Crowd = Crowd;
+window.App = App; window.FFB = FFB; window.Setup = Setup; window.Weekend = Weekend; window.SETUP_STD = SETUP_STD; window.roadZ = roadZ; window.roadAt = roadAt; window.trackDistance = trackDistance; window.Hud = Hud; window.Replay = Replay; window.Tilt = Tilt; window.HDRI_BUF = HDRI_BUF; window.Pads = Pads; window.Radio = Radio; window.Weekend = Weekend; window.GFX = GFX; window.Career = Career; window.CareerGoals = CareerGoals; window.Champ = Champ; window.Ach = Ach; window.ACH = ACH; window.Podium = Podium; window.MouseWheel = MouseWheel; window.THREE = THREE; window.TEAMS = TEAMS; window.teamStats = teamStats; window.SIM = { AIDriver, Race, Car, TRACKS, settings, COMPOUNDS }; window.collideCarsT = collideCars; window.Menu = Menu; window.AUDIO = { AudioEngine }; window.Net = Net; window.PitCrew = PitCrew; window.Crowd = Crowd;
 (document.fonts && document.fonts.load ? Promise.race([Promise.all(['800 40px "Saira Condensed"', '700 20px "Saira Condensed"'].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 1500))]) : Promise.resolve()).catch(() => {}).then(() => Promise.race([Promise.all([loadModels(), preloadHDRI()]), new Promise((r) => setTimeout(r, 8000))])).then(() => App.init());

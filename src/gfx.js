@@ -1994,7 +1994,7 @@ function loadModels() {
   // packed models arrive with interleaved vertex data; the merging below wants plain attributes
   const plain = (g) => { g.scene.traverse((o) => { if (!o.geometry) return; for (const [k, a] of Object.entries(o.geometry.attributes)) if (a.isInterleavedBufferAttribute) o.geometry.setAttribute(k, a.clone()); }); return g; };
   const get = (k) => fetch(MODEL_DATA[k]).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => L.parse(b, '', ok, no))).then(plain);
-  return Promise.all([get('helmet'), get('driver'), MODEL_DATA.car ? get('car') : null, MODEL_DATA.carhq ? get('carhq') : null, MODEL_DATA.crew ? get('crew') : null]).then(([h, d, c, hq, cr]) => { GFX.models = { helmet: prepHelmet(h.scene), driver: prepDriver(d.scene), car: c ? prepCar(c.scene) : null, carhq: hq ? prepCar(hq.scene) : null, crew: cr ? prepDriver(cr.scene) : null }; })
+  return Promise.all([get('helmet'), get('driver'), MODEL_DATA.crew ? get('crew') : null]).then(([h, d, cr]) => { GFX.models = { helmet: prepHelmet(h.scene), driver: prepDriver(d.scene), crew: cr ? prepDriver(cr.scene) : null }; })
     .then(() => (typeof CAR27_DATA === 'undefined' || !GFX.models ? null : Promise.all(['hq', 'game'].map((k) => fetch(CAR27_DATA[k]).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => L.parse(b, '', ok, no))).then(plain))).then(([hq, gm]) => { GFX.models.car27 = { hq: prepCar27(hq.scene), game: prepCar27(gm.scene) }; })))
     .catch((e) => console.warn('driver models unavailable', e));
 }
@@ -2103,60 +2103,6 @@ function driverHelmetTexture0(team, dr) {
 }
 // 2026-regulations car body (wheels removed in tools/prep_car.mjs): baked into car space, scaled so its axles
 // sit on the game's wheel centres (wheelbase 3.4 m), split into livery and rear-light parts
-function prepCar(root) {
-  root.updateMatrixWorld(true);
-  const S = 0.47, M = new THREE.Matrix4().makeTranslation(0.051, 0, 0).multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2)).multiply(new THREE.Matrix4().makeScale(S, S, S));
-  const livery = [], light = []; let tex = null;
-  root.traverse((o) => {
-    if (!o.isMesh) return;
-    const g = o.geometry.clone();
-    for (const k of Object.keys(g.attributes)) if (!['position', 'uv', 'normal'].includes(k)) g.deleteAttribute(k);
-    // dequantize (positions, normals and uvs are stored as normalized integers) before transforming and merging
-    const get = ['getX', 'getY', 'getZ'];
-    for (const k of ['position', 'uv', 'normal']) { const a = g.attributes[k]; if (a && !(a.array instanceof Float32Array)) { const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = a[get[c]](i); g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize)); } }
-    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(M, o.matrixWorld));
-    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
-    if (/light/i.test(o.material.name)) light.push(g); else { livery.push(g); tex = tex || o.material.map; }
-  });
-  const hasN = livery.every((g) => g.attributes.normal);
-  if (!hasN) for (const g of livery.concat(light)) g.deleteAttribute('normal');
-  const out = { livery: mergeGeometries(livery, false), light: light.length ? mergeGeometries(light, false) : null, tex };
-  for (const g of [out.livery, out.light]) if (g) { if (!g.attributes.normal) g.computeVertexNormals(); else g.normalizeNormals(); g.computeBoundingSphere(); } // keep the model's own normals when it has them
-  return out;
-}
-// team livery painted onto the model's own texture layout: base -> team colour, stripes and panels -> accents,
-// carbon stays carbon, the original logos are painted out and our own sponsor names / race number added
-function liveryFromModel(team, num, small = false) {
-  GFX.carLivery = GFX.carLivery || {};
-  const key = team.id + num + (small ? 's' : ''); if (GFX.carLivery[key]) return GFX.carLivery[key];
-  const img = GFX.models.car.tex.image, w = img.width, h = img.height, c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d'); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, w, h), p = d.data;
-  const rgb = (hx) => [1, 3, 5].map((i) => parseInt(hx.slice(i, i + 2), 16));
-  const A = rgb(team.c1), B = rgb(lum(team.c2) > 0.15 ? team.c2 : team.c3), C = rgb(team.c3), K = [20, 22, 25];
-  const pal = [[[0, 53, 114], A], [[0, 0, 0], K], [[255, 219, 150], B], [[255, 255, 255], A], [[220, 20, 20], B], [[255, 120, 0], C], [[255, 230, 0], lum(team.c1) > 0.6 ? K : [255, 255, 255]], [[255, 255, 146], B]];
-  for (let i = 0; i < p.length; i += 4) {
-    let best = 0, bd = 1e9;
-    for (let k = 0; k < pal.length; k++) { const q = pal[k][0], dd = (p[i] - q[0]) ** 2 + (p[i + 1] - q[1]) ** 2 + (p[i + 2] - q[2]) ** 2; if (dd < bd) { bd = dd; best = k; } }
-    const o = pal[best][1]; p[i] = o[0]; p[i + 1] = o[1]; p[i + 2] = o[2];
-  }
-  g.putImageData(d, 0, 0);
-  // our branding where the original logos were (several islands are mirrored in the texture layout)
-  const sp = GFX.tex.sponsors, pick = hashStr(team.id), ink = lum(team.c1) > 0.55 ? '#121417' : '#ffffff';
-  const text = (t, x, y, size, mirror, col = ink) => { g.save(); g.translate(x * w / 1024, y * h / 1024); if (mirror === 'v') g.scale(1, -1); else if (mirror === 'r') g.scale(-1, -1); else if (mirror) g.scale(-1, 1); g.fillStyle = col; g.font = `800 ${size * w / 1024}px "Saira Condensed", Arial Narrow, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, 0, 0); g.restore(); };
-  // paint out every original logo area with the base colour first (atlas pixel boxes)
-  g.fillStyle = team.c1;
-  for (const [x0, y0, x1, y1] of [[325, 45, 392, 92], [325, 195, 392, 238], [455, 80, 545, 135], [455, 230, 545, 285], [440, 118, 466, 142], [440, 268, 466, 292], [685, 310, 750, 352], [785, 310, 850, 352],
-    [690, 195, 985, 240], [140, 378, 320, 402], [55, 588, 85, 609], [105, 613, 133, 634], [440, 140, 470, 160], [440, 290, 470, 305]]) g.fillRect(x0 * w / 1024, y0 * h / 1024, (x1 - x0) * w / 1024, (y1 - y0) * h / 1024);
-  text(sp[pick % sp.length][0], 488, 106, 21, 'v'); text(sp[pick % sp.length][0], 488, 258, 21, 'r');
-  const numCol = team.numStyle === 'gold' ? '#ffcf3a' : ink; // the Grand Slam reward
-  text(String(num), 358, 70, 34, 'v', numCol); text(String(num), 358, 216, 34, 'r', numCol);
-  text(team.name.toUpperCase(), 835, 217, 26, true); text(sp[(pick + 2) % sp.length][0], 722, 331, 14, 'v'); text(sp[(pick + 2) % sp.length][0], 822, 331, 14, 'v');
-  // other cars on a phone: half-size copy (they are never seen close enough to tell), and the full-size canvas released
-  let src = c;
-  if (small) { const h2 = document.createElement('canvas'); h2.width = c.width / 2; h2.height = c.height / 2; const g2 = h2.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(c, 0, 0, h2.width, h2.height); c.width = c.height = 1; src = h2; }
-  const t = new THREE.CanvasTexture(src); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.anisotropy = GFX.maxAniso; t.userData.keep = true;
-  return (GFX.carLivery[key] = t);
-}
 function prepDriver(root) {
   root.traverse((o) => { if (o.isSkinnedMesh) { o.frustumCulled = false; o.castShadow = true; } });
   return root;
@@ -2204,7 +2150,7 @@ function makeAvatar(team, body) {
   return { root: pivot, ik, hands, bones };
 }
 function liveryTexture(team, num, hi) {
-  if (GFX.models && (GFX.models.car || GFX.models.car27)) return memoTex('blank', () => canvasTex(4, 4, (g) => { g.fillStyle = '#888'; g.fillRect(0, 0, 4, 4); })); // hidden body: no livery needed
+  if (GFX.models && GFX.models.car27) return memoTex('blank', () => canvasTex(4, 4, (g) => { g.fillStyle = '#888'; g.fillRect(0, 0, 4, 4); })); // hidden body: no livery needed
   return memoTex('lv' + team.id + num + (hi ? 'h' : ''), () => liveryTexture0(team, num, hi));
 }
 function liveryTexture0(team, num, hi) {
@@ -2391,7 +2337,7 @@ function makeCar(team0, num, G2, mats, compound = 'M', hero = false, livery = nu
   const FIN = { chrome: { roughness: 0.12, metalness: 0.92, clearcoat: 1 }, gold: { roughness: 0.2, metalness: 0.88, clearcoat: 1 }, carbon: { roughness: 0.42, metalness: 0.2, clearcoat: 0.6 } }[team.finish] || null;
   // with the detailed car model loaded, the built-in body's wings, end plates, shoulders and arms are made hidden below:
   // they get one shared plain material instead of painted pictures nobody sees (less memory, a quicker race start)
-  const modelCar = !!(GFX.models && (GFX.models.car || GFX.models.car27)), hidden = (GFX.hiddenMat = GFX.hiddenMat || new THREE.MeshBasicMaterial({ color: 0x222222 }));
+  const modelCar = !!(GFX.models && GFX.models.car27), hidden = (GFX.hiddenMat = GFX.hiddenMat || new THREE.MeshBasicMaterial({ color: 0x222222 }));
   const paint = new THREE.MeshPhysicalMaterial(Object.assign({ map: liveryTexture(team, num, hero), normalMap: modelCar ? null : panelNormalMap(), normalScale: new THREE.Vector2(0.6, 0.6), roughness: matte ? 0.55 : 0.34, metalness: 0.05, clearcoat: matte ? 0.1 : 0.9, clearcoatRoughness: 0.06 }, FIN));
   const accent = new THREE.MeshPhysicalMaterial({ color: team.c2, roughness: matte ? 0.5 : 0.34, metalness: 0.05, clearcoat: matte ? 0.1 : 0.8 });
   let fwEndR = null;
@@ -2483,18 +2429,7 @@ function makeCar(team0, num, G2, mats, compound = 'M', hero = false, livery = nu
       const col = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.034, len, 12), GFX.mats.carbon);
       col.position.copy(H).add(E).multiplyScalar(0.5); col.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
       body.add(col); }
-  } else if (M && M.car) {
-    const keep = new Set([hans, shoulders, ...mirrors]);
-    body.children.forEach((o) => { if (o.isMesh && !keep.has(o)) o.visible = false; });
-    fw.forEach((p) => (p.visible = false)); flapPivot.visible = false;
-    const mat = new THREE.MeshPhysicalMaterial(Object.assign({ map: liveryFromModel(team, num, PHONE_GFX && !hero), roughness: team.matte ? 0.5 : 0.3, metalness: 0.05, clearcoat: team.matte ? 0.1 : 0.9, clearcoatRoughness: 0.06 }, FIN));
-    liveryDesign(mat, team, team0.id, M.car.livery);
-    // nearby: full-detail body; beyond 45 m the lighter one (switched in the game loop)
-    modelBody = new THREE.Mesh(M.carhq ? M.carhq.livery : M.car.livery, mat); modelBody.castShadow = modelBody.receiveShadow = true; body.add(modelBody);
-    modelBody.userData.lod = M.carhq ? [M.carhq.livery, M.car.livery] : null;
-    // live mirror glass moved onto the model's mirror housings
-    mirrors.forEach((m, k) => { m.position.set(0.6, 0.78, (k === 0 ? 1 : -1) * 0.55); m.scale.set(1, 1.3, 1.4); });
-    if (M.car.light) body.add(new THREE.Mesh(M.car.light, new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff1a1a, emissiveIntensity: 0.6 })));
+
   }
   // imported driver replaces the simple shoulders, arms and fists (the fists stay as invisible grip targets)
   let avatar = null, sw = null;

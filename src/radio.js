@@ -3,7 +3,7 @@
 // (position changes, tyre wear). Spoken lines use the browser's speech voice, framed by a radio click.
 const Radio = {
   q: [], showing: null, until: 0, said: {},
-  reset() { if (App.audio && App.audio.duck) App.audio.duck(false); if (App.music && App.music.setRadio) App.music.setRadio(false); this.q = []; this.showing = null; this.until = 0; this.said = {}; this.lastPos = 0; this.lastPosT = 0; this.checkT = 0; this.voice = null; try { speechSynthesis.cancel(); } catch (e) { /* no speech */ } $('#radio').hidden = true; },
+  reset() { if (App.audio && App.audio.duck) App.audio.duck(false); this.q = []; this.showing = null; this.until = 0; this.said = {}; this.lastPos = 0; this.lastPosT = 0; this.checkT = 0; this.voice = null; try { speechSynthesis.cancel(); } catch (e) { /* no speech */ } $('#radio').hidden = true; },
   // priority 2 interrupts, 1 queues; one-off lines are keyed so they are never repeated
   say(text, prio = 1, key) {
     if (settings.radio === 'off' || !App.session || App.session.online && App.session.race.mode !== 'race') return;
@@ -12,11 +12,11 @@ const Radio = {
   },
   frame(race) {
     const now = performance.now();
-    if (this.showing && now > this.until) { this.showing = null; $('#radio').hidden = true; App.audio.duck(false); App.music.setRadio(false); }
+    if (this.showing && now > this.until) { this.showing = null; $('#radio').hidden = true; App.audio.duck(false); }
     if (!this.showing && this.q.length && !Replay.on && !App.paused) {
       const text = this.q.shift(); this.showing = text; this.until = now + 2600 + text.length * 55;
       $('#radio-text').textContent = text; $('#radio').hidden = false;
-      this.click(); if (settings.radio === 'voice') { this.speak(text); App.audio.duck(true); App.music.setRadio(true); }
+      this.click(); if (settings.radio === 'voice') { this.speak(text); App.audio.duck(true); }
     }
     // once a second: position changes and tyre wear
     if (now - this.checkT < 1000 || race.phase !== 'green') return;

@@ -1,4 +1,4 @@
-// Writes music.wav and engine.wav (rendered offline in the browser) to the scratchpad for listening.
+// Writes engine.wav (rendered offline in the browser) to the test folder for listening.
 const fs=require('fs');const path=require('path');const {chromium}=require('playwright');
 const SP0=require('./env.js').DIR, OUT=process.argv[2]||SP0;
 const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}</style></head><body>'+fs.readFileSync(path.join(__dirname,'../index.html'),'utf8')+'</body></html>';
@@ -9,14 +9,6 @@ await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
 await page.goto('http://local/');await page.waitForTimeout(4000);
 const SR=32000;
-const music=await page.evaluate(async(SR)=>{
-  const secs=52, ctx=new OfflineAudioContext(2, SR*secs, SR);
-  const nb=ctx.createBuffer(1,SR*2,SR),d=nb.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
-  const master=ctx.createGain();master.gain.value=1;master.connect(ctx.destination);
-  const m=new AUDIO.Music({ctx,master,noiseBuf:nb});m.init();m.on=true;m.bus.gain.value=0.9;m.makeSong();
-  m.next=0.05;m.step=0;const sx=60/150/4;while(m.next<secs-0.5){m.play(m.step,m.next);m.step++;m.next+=sx;}
-  const b=await ctx.startRendering();return [Array.from(b.getChannelData(0)),Array.from(b.getChannelData(1))];},SR);
-wav(OUT+'music.wav',music,SR);
 const engine=await page.evaluate(async(SR)=>{
   const secs=14, off=new OfflineAudioContext(2,SR*secs,SR); const AC=window.AudioContext; window.AudioContext=function(){return off;};
   const e=new AUDIO.AudioEngine(); e.start(); window.AudioContext=AC; e.setVolume(0.9); for(let i=0;i<150&&!e.loops;i++) await new Promise(r=>setTimeout(r,20)); if(!e.loops) throw new Error('loops not decoded');

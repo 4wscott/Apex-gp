@@ -10,7 +10,7 @@ await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.string
 await page.goto('http://local/');await page.waitForTimeout(6000);
 await page.mouse.click(5,5);await page.click('#start',{noWaitAfter:true}).catch(()=>{});await page.waitForTimeout(6000);
 await page.evaluate(()=>{const a=App.audio;const an=a.ctx.createAnalyser();an.fftSize=2048;a.master.connect(an);window.__an=an;App.session.race.lightsT=99;});
-const level=()=>page.evaluate(()=>{const d=new Float32Array(2048);window.__an.getFloatTimeDomainData(d);let s=0;for(const v of d)s+=v*v;const a=App.audio;return {rms:+Math.sqrt(s/d.length).toFixed(4),state:a.ctx.state,loops:!!a.loops,master:a.master.gain.value,eng:+a.player.g.gain.value.toFixed(3),music:App.music.bus?+App.music.bus.gain.value.toFixed(3):null};});
+const level=()=>page.evaluate(()=>{const d=new Float32Array(2048);window.__an.getFloatTimeDomainData(d);let s=0;for(const v of d)s+=v*v;const a=App.audio;return {rms:+Math.sqrt(s/d.length).toFixed(4),state:a.ctx.state,loops:!!a.loops,master:a.master.gain.value,eng:+a.player.g.gain.value.toFixed(3)};});
 console.log('idle',await level());
 await page.keyboard.down('a');await page.waitForTimeout(3000);console.log('throttle',await level());await page.keyboard.up('a');
 console.log('errs',errs.slice(0,6));await br.close();})();

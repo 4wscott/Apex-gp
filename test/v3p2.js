@@ -23,7 +23,7 @@ const r=await page.evaluate(async()=>{const A=App.audio,out={ctx:A.ctx&&A.ctx.st
   for(let k=0;k<12;k++){App.frame(performance.now()+60*(k+3));}out.whooshes=n;
   out.otherPitchHz=+A.other.oscs[1].o.frequency.value.toFixed(0);
   // radio duck
-  Radio.say('Test radio message',2);App.frame(performance.now()+1000);await new Promise(r=>setTimeout(r,500));out.fxDucked=+A.fx.gain.value.toFixed(2);out.musicRadio=App.music.radioDuck;
+  Radio.say('Test radio message',2);App.frame(performance.now()+1000);await new Promise(r=>setTimeout(r,500));out.fxDucked=+A.fx.gain.value.toFixed(2);
   // effects volume
   A.setFx(0.4);await new Promise(r=>setTimeout(r,300));out.fxVol=A.fxVol;
   A.cheer(1);A.crack(1,false);return out;});
