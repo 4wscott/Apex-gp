@@ -218,6 +218,8 @@ body.touch #radio span { font-size: 13px; }
 #on-players .livery { grid-row: span 2; width: 34px; height: 22px; border-radius: 4px; }
 #on-players small { color: var(--muted); }
 /* controller: connect toast, and a clear focus ring when the menus are driven with a pad */
+body.pad-drive #touch { display: none !important; } /* a controller is driving: the on-screen controls step aside */
+body.pad-nav button:focus, body.pad-nav input:focus, body.pad-nav select:focus, body.pad-nav summary:focus { outline: 3px solid var(--accent, #ffd21f); outline-offset: 2px; }
 #pad-toast { position: fixed; left: 50%; top: max(70px, calc(env(safe-area-inset-top, 0px) + 66px)); transform: translateX(-50%); z-index: 40; background: rgba(10,12,16,0.92); border: 1px solid var(--accent, #ffd21f); border-radius: 20px; padding: 8px 16px; font-weight: 600; }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--accent, #ffd21f); outline-offset: 2px; }
 #p-pad { margin: 4px 0 0; font-size: 13px; }
@@ -766,7 +768,7 @@ body.touch #h-track { display: none; }
         <div class="row"><label>Force direction</label><div class="ctl seg" data-set="wheelInvert"><button type="button" data-v="false">Normal</button><button type="button" data-v="true">Inverted</button></div></div>
         <p class="note" id="pads">No controller detected.</p>
         <div class="table-wrap"><table><thead><tr><th>Action</th><th>Keyboard</th><th>Controller / wheel</th><th></th></tr></thead><tbody id="binds"></tbody></table></div>
-        <p class="hint" id="bind-msg">Gamepads work straight away. For a wheel and pedals, bind steer left, steer right, throttle and brake: press Bind, then turn or press that control fully.</p>
+        <p class="hint" id="bind-msg">Xbox, PlayStation and other controllers work straight away, over Bluetooth or USB: left stick steers, RT throttle, LT brake. In the menus the D-pad moves, A picks, B goes back and LB / RB change mode; on the home screen RT revs the car. For a wheel and pedals, bind steer left, steer right, throttle and brake: press Bind, then turn or press that control fully.</p>
         <div class="actions"><button type="button" class="btn" id="bind-reset">Reset controller bindings</button></div>
         <div class="row"><label for="dz">Steering deadzone</label><div class="ctl"><input id="dz" type="range" min="0" max="20" step="1"><output id="dz-out"></output></div></div>
         <div class="row"><label for="lin">Steering linearity</label><div class="ctl"><input id="lin" type="range" min="10" max="25" step="1"><output id="lin-out"></output></div></div>

@@ -689,7 +689,7 @@ const App = {
     if (this.session && this.session.online) { Net.racing = false; }
     if (this.wx && this.session) this.weatherVisuals(0, { env: { rain: 0, wet: 0 } }); if (this.rainFx) this.rainFx.lines.visible = false;
     this.session = null; this.paused = false; this.audio.silence();
-    Hud.hide(); $('#touch').hidden = true; document.body.classList.remove('touch'); $('#rotate').hidden = true; $('#pause').hidden = true; $('#results').hidden = true; $('#menu').hidden = false;
+    Hud.hide(); $('#touch').hidden = true; document.body.classList.remove('touch', 'pad-drive'); this.padDrive = false; $('#rotate').hidden = true; $('#pause').hidden = true; $('#results').hidden = true; $('#menu').hidden = false;
     $('#r-again').textContent = 'Race again'; $('#r-menu').textContent = 'Main menu'; $('#r-menu').hidden = false;
     $('#res-head').innerHTML = '<tr><th>Pos</th><th>Driver</th><th>Team</th><th>Time</th><th>Best lap</th><th>Pen.</th><th>Grid</th></tr>';
     const wasCareer = this.cfg && this.cfg.career; this.cfg = null;
@@ -747,6 +747,8 @@ const App = {
       return;
     }
     const inp = this.input.poll(dt, P.vx, settings);
+    // a controller driving a phone: the on-screen controls step aside (a touch anywhere brings them back)
+    { const pd = this.touchOn && padOn0(this.input); if (pd !== this.padDrive) { this.padDrive = pd; document.body.classList.toggle('pad-drive', pd); } }
     if (inp.pausePressed && $('#results').hidden) this.togglePause();
     if (S.online && this.paused) { const h = 1 / 360; S.acc += dt; let k = 0; while (S.acc >= h && k < 40) { race.step(h, { steer: 0, throttle: 0, brake: 1 }); S.acc -= h; k++; } }
     if (this.paused) FFB.idle();
@@ -876,6 +878,9 @@ const App = {
     const st = E.q[0];
     if (st) { E.thr = st[0]; st[1] -= dt; if (st[1] <= 0) E.q.shift(); }
     else { E.thr = 0; if (shown && !drawer && (E.wait -= dt) <= 0) { E.q = this.revPattern(Math.random()); E.wait = 6 + Math.random() * 5; } }
+    // a controller's right trigger is the throttle (the menus don't use it)
+    const pad = this.input.pad(), trig = pad && pad.mapping === 'standard' && pad.buttons[7] ? pad.buttons[7].value : 0;
+    if (trig > 0.04 && shown && !drawer && !E.q.some((s) => s[0] < 0)) { E.q = []; E.thr = trig; E.wait = Math.max(E.wait, 4); }
     const prev = E.rpm;
     if (E.thr < 0) E.rpm = 650 + 300 * Math.abs(Math.sin(now * 13)); // the starter turning it over, one compression at a time
     else { const tgt = IDLE + E.thr * (LIM + 400 - IDLE); E.rpm = Math.min(LIM, E.rpm + (tgt - E.rpm) * (1 - Math.exp(-dt * (tgt > E.rpm ? 7 : 3.2)))); }
@@ -907,7 +912,13 @@ const App = {
       car.flame.visible = flash > 0;
       if (flash > 0) { const s = (0.16 + Math.random() * 0.2) * (0.5 + flash * 0.5); car.flame.scale.set(s * 1.4, s, 1); car.flame.position.x = -2.38 - s * 0.35; car.flame.material.opacity = flash; }
     }
-    return clamp((E.rpm - IDLE) / (LIM - IDLE), 0, 1);
+    const revK = clamp((E.rpm - IDLE) / (LIM - IDLE), 0, 1);
+    // and the controller shakes with it (where the browser can: Chrome and Edge)
+    const act = pad && pad.vibrationActuator, K = Pads.strength();
+    if (act && K && live && (trig > 0.04 || flash > 0) && now - (E.buzzT || 0) > 0.07) {
+      E.buzzT = now; act.playEffect('dual-rumble', { duration: 100, startDelay: 0, strongMagnitude: Math.min(1, (0.08 + revK * 0.45 + flash * 0.4) * K), weakMagnitude: Math.min(1, (0.1 + revK * 0.35) * K) }).catch(() => {});
+    }
+    return revK;
   },
   // a burst of throttle: [throttle, seconds] steps
   revPattern(r) {
@@ -1373,6 +1384,19 @@ const App = {
 
 // iPhone: web audio is muted by the silent switch unless the page asks for media playback. iOS 17+ has
 // navigator.audioSession; older iOS switches category when an <audio> element plays, so a silent loop is started.
+// the screen stays on while racing or while a controller is connected (with a controller nobody touches the screen, and
+// the phone would lock itself mid-race). Chrome, Safari 16.4+, and Home Screen apps from iOS 18.4
+const Awake = {
+  lock: null, busy: false, failT: -1e9,
+  sync() {
+    const want = !!App.session || App.input.pads().length > 0;
+    if (!want) { if (this.lock) { this.lock.release().catch(() => {}); this.lock = null; } return; }
+    if (this.lock || this.busy || document.hidden || !navigator.wakeLock || performance.now() - this.failT < 10000) return;
+    this.busy = true;
+    navigator.wakeLock.request('screen').then((l) => { this.lock = l; l.addEventListener('release', () => { if (this.lock === l) this.lock = null; }); })
+      .catch(() => { this.failT = performance.now(); }).finally(() => { this.busy = false; });
+  },
+};
 const REDUCED_MOTION = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } })();
 const applyAudioSession = () => {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* not supported */ }
@@ -1857,7 +1881,10 @@ const Pads = {
   // how strong vibration is: Off / Light / Strong
   strength() { return { off: 0, light: 0.5, strong: 1 }[settings.rumbleLevel || 'strong']; },
   init() {
-    addEventListener('gamepadconnected', (e) => { const k = this.kind(e.gamepad); this.toast(`${this.name(k)} connected`); Menu.buildBinds && Menu.buildBinds(); Menu.padStatus && Menu.padStatus(); });
+    // (a browser starts sound only after a touch, click or key: a controller's buttons don't count)
+    addEventListener('gamepadconnected', (e) => { const k = this.kind(e.gamepad), mute = !(App.audio.ctx && App.audio.ctx.state === 'running'); this.toast(`${this.name(k)} connected${mute ? ' · tap the screen once for sound' : ''}`); Menu.buildBinds && Menu.buildBinds(); Menu.padStatus && Menu.padStatus(); Awake.sync(); });
+    // the highlight on the focused button shows while a controller moves round the menus, and goes with the next touch or click
+    addEventListener('pointerdown', () => { document.body.classList.remove('pad-nav'); if (App.padDrive && App.session) App.input.lastDevice = 'touch'; }, true);
     addEventListener('gamepaddisconnected', (e) => { this.toast(`${this.name(this.kind(e.gamepad))} disconnected`); if (App.session && !App.paused && !App.session.online) App.togglePause(true); });
   },
   toast(text) {
@@ -1872,6 +1899,7 @@ const Pads = {
     const now = performance.now(), held = (this.held = this.held || {});
     const edge = (k, on, rep = 0) => { const was = held[k]; if (!on) { held[k] = 0; return false; } if (!was) { held[k] = now; return true; } if (rep && now - was > 380) { held[k] = now - 380 + rep; return true; } return false; };
     const scope = this.scope(); if (!scope) return;
+    if ((dir || b(0) || b(1) || b(4) || b(5)) && !document.body.classList.contains('pad-nav')) document.body.classList.add('pad-nav');
     if (edge('dir', !!dir, 140)) this.move(scope, dir);
     if (edge('a', b(0))) { const f = document.activeElement; if (f && scope.contains(f) && f.click) f.click(); else this.move(scope, 'down'); }
     if (edge('b', b(1))) this.back();
@@ -2278,6 +2306,7 @@ const Menu = {
     $('#r-replay').onclick = () => Replay.open('results');
     $('#r-high').onclick = () => Replay.open('highlights');
     Replay.init(); Pads.init(); FFB.init();
+    setInterval(() => Awake.sync(), 1000); addEventListener('pointerup', () => { Awake.failT = -1e9; Awake.sync(); }, true); // (a refused lock is tried again on a tap)
     // tilt test meter in Settings: the dot follows the phone while the Controls tab is open
     setInterval(() => { const d = $('#tilt-test-dot'); if (!d || $('#tilt-test').hidden || App.session) return; if (!Tilt.zeroSet && Tilt.have) { Tilt.centre(); Tilt.zeroSet = true; } d.style.transform = `translateX(${-Tilt.steer(settings) * 0.45 * (d.parentElement.clientWidth || 200)}px)`; }, 50);
     setInterval(() => { const S = App.session; if (!S || App.paused || !$('#results').hidden || Replay.on) Pads.nav(); }, 16);
@@ -2477,7 +2506,11 @@ const Menu = {
   },
   padStatus() {
     const pads = App.input.pads();
-    $('#pads').textContent = pads.length ? pads.map((p) => `${Pads.name(Pads.kind(p))}: ${p.id.replace(/\(.*?\)/g, '').trim() || 'connected'}${store.get('bindsByPad', {})[p.id] ? ' · your saved setup' : ''}`).join(', ') : 'No controller detected. Connect one and press any button.';
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && IS_TOUCH);
+    const none = !ios ? 'No controller detected. Connect one and press any button.'
+      : 'No controller yet. Xbox controller: hold the small pair button on its top until the Xbox logo flashes fast, pick it in Settings → Bluetooth on this ' + (/iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone') + ', then come back and press A.'
+        + (navigator.standalone ? ' If the game still doesn\'t see it, open it in Safari: the Home Screen app can miss controllers.' : '');
+    $('#pads').textContent = pads.length ? pads.map((p) => `${Pads.name(Pads.kind(p))}: ${p.id.replace(/\(.*?\)/g, '').trim() || 'connected'}${store.get('bindsByPad', {})[p.id] ? ' · your saved setup' : ''}`).join(', ') : none;
   },
 };
 
