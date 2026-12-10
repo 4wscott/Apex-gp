@@ -1205,14 +1205,16 @@ const App = {
       cam.position.set(P.x + Math.cos(a) * d * Math.cos(O.pitch), base.y + 0.7 + d * Math.sin(O.pitch), -(P.y + Math.sin(a) * d * Math.cos(O.pitch)));
       cam.up.set(0, 1, 0); cam.lookAt(tgt); cam.fov = settings.fov; cam.near = 0.1; S.camSmooth = null;
     } else if (mode === 'cockpit' || mode === 'tcam') {
-      // driver's eye: further back from the wheel and a little higher, so the wheel sits low and the road fills the view
-      const local = mode === 'cockpit' ? new THREE.Vector3(-0.15, 0.905 - clamp(P.axS, -40, 30) * 0.0006, clamp(P.ay, -50, 50) * 0.0009) : new THREE.Vector3(-0.35, 1.22, 0);
+      // driver's eye: back from the wheel and high enough that the halo's top bar sits below the horizon, so the road
+      // ahead, the next corner and the cars in front show above it (at eye level with the bar, it hid everything past
+      // about 12 m); looking a little down keeps the wheel in view
+      const local = mode === 'cockpit' ? new THREE.Vector3(-0.15, 1.0 - clamp(P.axS, -40, 30) * 0.0006, clamp(P.ay, -50, 50) * 0.0009) : new THREE.Vector3(-0.35, 1.22, 0);
       local.y += (Math.random() - 0.5) * S.shake; local.z += (Math.random() - 0.5) * S.shake;
       P.mesh.body.updateMatrixWorld(); P.mesh.grp.updateMatrixWorld();
       const wp = local.applyMatrix4(P.mesh.body.matrixWorld);
       cam.position.copy(wp);
       const yaw = P.h + look + clamp(P.r * 0.04, -0.08, 0.08) * (mode === 'cockpit' ? 1 : 0);
-      const tgt = wp.clone().add(new THREE.Vector3(Math.cos(yaw), (mode === 'cockpit' ? -0.055 : -0.09) + Math.tan(P.mesh.grp.rotation.z), -Math.sin(yaw))); // climbs and drops tilt the view
+      const tgt = wp.clone().add(new THREE.Vector3(Math.cos(yaw), (mode === 'cockpit' ? -0.1 : -0.09) + Math.tan(P.mesh.grp.rotation.z), -Math.sin(yaw))); // climbs and drops tilt the view
       cam.up.set(0, 1, 0); cam.lookAt(tgt);
       cam.rotateZ(-P.mesh.body.rotation.x * 0.6 - P.mesh.grp.rotation.x); // and so does the banking
       cam.fov = settings.fov; cam.near = mode === 'cockpit' ? 0.06 : 0.12;
