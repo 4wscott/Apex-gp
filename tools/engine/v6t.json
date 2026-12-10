@@ -1,0 +1,74 @@
+{
+ "id": "v6t",
+ "label": "Turbo V6",
+ "file": "gw_McLarenHondaMP44",
+ "scale": 1.0,
+ "credit": "McLaren-Honda MP4/4 (1988) and Ferrari 126C4 (1984), Wikimedia Commons, CC BY-SA 3.0",
+ "segments": [
+  [
+   4.9,
+   5.7,
+   40,
+   95
+  ],
+  [
+   5.85,
+   7.5,
+   90,
+   115
+  ],
+  [
+   7.5,
+   8.35,
+   80,
+   100
+  ],
+  [
+   8.5,
+   9.9,
+   62,
+   100
+  ],
+  [
+   10.1,
+   10.55,
+   65,
+   78
+  ],
+  [
+   "gw_Ferrari126C4M2",
+   1.0,
+   3.9,
+   38,
+   50
+  ]
+ ],
+ "targets": [
+  {
+   "real": 5200,
+   "seg": 5,
+   "tol": 0.04,
+   "dur": 0.9,
+   "name": "idle"
+  },
+  {
+   "game": 8200,
+   "tol": 0.04
+  },
+  {
+   "game": 9200
+  },
+  {
+   "game": 10200
+  },
+  {
+   "game": 11200
+  },
+  {
+   "game": 12200
+  },
+  {
+   "game": 12700
+  }
+ ]
+}

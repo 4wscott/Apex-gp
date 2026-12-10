@@ -1,0 +1,48 @@
+{
+ "id": "v10",
+ "label": "V10",
+ "file": "gw_WilliamsRenaultFW1",
+ "scale": 1.2,
+ "credit": "Williams-Renault FW18 (1996), Wikimedia Commons, CC BY-SA 3.0",
+ "segments": [
+  [
+   3.9,
+   6.45,
+   33,
+   82
+  ],
+  [
+   6.45,
+   7.9,
+   60,
+   80
+  ]
+ ],
+ "targets": [
+  {
+   "real": 4750,
+   "seg": 0,
+   "tol": 0.06,
+   "dur": 0.4,
+   "name": "idle"
+  },
+  {
+   "real": 5350
+  },
+  {
+   "real": 5950
+  },
+  {
+   "real": 6600
+  },
+  {
+   "real": 7300
+  },
+  {
+   "real": 8050
+  },
+  {
+   "real": 8800
+  }
+ ]
+}

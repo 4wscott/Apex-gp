@@ -15,9 +15,7 @@ class AudioEngine {
     this.noiseBuf = nb;
     this.player = this.makeEngine(1);
     this.other = this.makeEngine(0.6);
-    // real engine recordings: decode, then attach to both engine voices
-    if (typeof ENGINE_LOOPS !== 'undefined') Promise.all(ENGINE_LOOPS.map((l) => fetch(l.data).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no))).then((buf) => ({ rpm: l.rpm, buf }))))
-      .then((loops) => { this.loops = loops; [this.player, this.other].forEach((e) => this.attachLoops(e)); }).catch(() => {});
+    this.useBank(this.bankId); // real engine recordings, on both engine voices
     const mkNoise = (type, f, q) => {
       const src = ctx.createBufferSource(); src.buffer = nb; src.loop = true;
       const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
@@ -61,8 +59,36 @@ class AudioEngine {
     if (pan) { g.connect(pan); pan.connect(this.out); } else g.connect(this.out);
     return { g, lp, oscs, whine, wg, pan, level, cut: 0, rbp, rg, synth, low, high };
   }
+  // the engine sound (see ENGINE_BANKS): each bank is decoded once, then hung on both engine voices. Resolves when it plays.
+  useBank(id) {
+    if (typeof ENGINE_BANKS === 'undefined') return Promise.resolve();
+    const B = (this.bankId = ENGINE_BANKS[id] ? id : 'v8');
+    if (!this.ctx) return Promise.resolve();
+    const ctx = this.ctx, cache = (this.bankBufs = this.bankBufs || {});
+    const ready = cache[B] || (cache[B] = Promise.all(ENGINE_BANKS[B].loops.map((l) => fetch(l.data).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no))).then((buf) => ({ rpm: l.rpm, buf })))));
+    return ready.then((loops) => {
+      if (this.bankId !== B) return;
+      this.fireK = ENGINE_BANKS[B].fire || 0.05; this.loops = loops.slice().sort((a, b) => a.rpm - b.rpm);
+      [this.player, this.other].forEach((e) => this.attachLoops(e));
+    }).catch(() => { delete cache[B]; });
+  }
+  // a short rev of the engine sound just chosen in the settings: idle, a blip to 11,500, and back
+  previewRev() {
+    if (!this.ctx || !this.player) return;
+    clearInterval(this.pvT); const t0 = performance.now();
+    this.player.low.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); this.player.high.gain.setTargetAtTime(2.5, this.ctx.currentTime, 0.05);
+    this.pvT = setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      if (t > 2.2) { clearInterval(this.pvT); this.setEngine(this.player, 4200, 0, 0); return; }
+      const up = t > 0.45 && t < 1.05, rpm = t < 0.45 ? 4200 : up ? 4200 + 7300 * Math.min(1, (t - 0.45) / 0.4) : Math.max(4200, 11500 - (t - 1.05) * 9000);
+      if (!up && t >= 1.05 && !this.pvPop) { this.pvPop = true; this.crackle(5); }
+      if (t < 1.05) this.pvPop = false;
+      this.setEngine(this.player, rpm, up ? 1 : 0.06, t > 1.9 ? 0.4 * (2.2 - t) / 0.3 : 0.4);
+    }, 30);
+  }
   attachLoops(e) {
     const ctx = this.ctx;
+    if (e.samples) e.samples.forEach((sm) => { try { sm.src.stop(); } catch (err) { /* not started */ } sm.src.disconnect(); sm.g.disconnect(); }); // (a bank change)
     e.samples = this.loops.map((l) => {
       const src = ctx.createBufferSource(); src.buffer = l.buf; src.loop = true;
       const g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(e.lp); src.start(ctx.currentTime + Math.random() * 0.05);
@@ -72,7 +98,7 @@ class AudioEngine {
   }
   setEngine(e, rpm, thr, gain, panV = 0) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, f = (rpm / 60) * 3; // 6 cylinders: 3 firing pulses per rev
+    const t = this.ctx.currentTime, f = rpm * (this.fireK || 0.05); // the synthesised layer: three pulses per crank turn, in tune with the recording
     e.oscs.forEach(({ o, mul }) => o.frequency.setTargetAtTime(f * mul, t, 0.015));
     e.lp.frequency.setTargetAtTime(600 + thr * 3400 + rpm * 0.12, t, 0.03);
     const cut = e.cut > 0 ? 0.25 : 1;

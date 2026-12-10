@@ -1,0 +1,89 @@
+{
+ "id": "v8",
+ "label": "V8",
+ "file": "gw_RedBullRenaultRB5",
+ "scale": 0.8,
+ "credit": "Red Bull-Renault RB5 (2009) and Williams-Cosworth FW32 (2010), Wikimedia Commons, CC BY-SA 3.0",
+ "segments": [
+  [
+   "gw_WilliamsCosworthFW",
+   1.0,
+   12.8,
+   30,
+   45
+  ],
+  [
+   "gw_WilliamsCosworthFW",
+   15.1,
+   17.1,
+   50,
+   75
+  ],
+  [
+   11.6,
+   12.3,
+   55,
+   75
+  ],
+  [
+   12.6,
+   14.65,
+   80,
+   140
+  ],
+  [
+   14.9,
+   16.25,
+   68,
+   115
+  ],
+  [
+   "gw_WilliamsCosworthFW",
+   14.2,
+   15.0,
+   80,
+   100
+  ]
+ ],
+ "targets": [
+  {
+   "real": 4490,
+   "seg": 0,
+   "dur": 0.9,
+   "name": "idle"
+  },
+  {
+   "game": 5300,
+   "seg": 1,
+   "tol": 0.06
+  },
+  {
+   "game": 6200,
+   "tol": 0.06
+  },
+  {
+   "game": 7200,
+   "tol": 0.07
+  },
+  {
+   "game": 8200
+  },
+  {
+   "game": 9200
+  },
+  {
+   "game": 10200,
+   "seg": 4,
+   "tol": 0.06
+  },
+  {
+   "game": 11200
+  },
+  {
+   "game": 12200
+  },
+  {
+   "game": 12700
+  }
+ ]
+}
