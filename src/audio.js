@@ -185,15 +185,14 @@ class AudioEngine {
       src.connect(fl); fl.connect(g); g.connect(this.out); src.start(tt, Math.random()); src.stop(tt + 0.05);
     }
   }
-  crackle(n) { // returns each pop's delay in seconds, so a picture can flash with it
-    const ctx = this.ctx, t0 = ctx.currentTime, at = [];
+  crackle(n) {
+    const ctx = this.ctx, t0 = ctx.currentTime;
     for (let i = 0; i < n; i++) {
-      const t = t0 + 0.04 + Math.random() * 0.6, src = ctx.createBufferSource(); src.buffer = this.noiseBuf; at.push(t - t0);
+      const t = t0 + 0.04 + Math.random() * 0.6, src = ctx.createBufferSource(); src.buffer = this.noiseBuf;
       const fl = ctx.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = 700 + Math.random() * 1400; fl.Q.value = 1.2;
       const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25 + Math.random() * 0.3, t + 0.004); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
       src.connect(fl); fl.connect(g); g.connect(this.out); src.start(t, Math.random()); src.stop(t + 0.07);
     }
-    return at;
   }
   // pneumatic wheel gun: a rattling burst
   wheelGun(vol = 1) {
