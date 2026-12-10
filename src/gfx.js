@@ -4,7 +4,7 @@ const W = (x, y, h = 0) => new THREE.Vector3(x, h, -y);
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const GFX = { maxAniso: 8 };
 // The colour grade lives in the film tone curve, so every quality level gets it exactly once and it costs no extra pass
-// (Low draws straight to the screen; Medium and up go through OutputPass, which uses the same curve). Worked out in
+// (Low draws straight to the screen; Medium and up apply it in the final grade pass, see setupComposer). Worked out in
 // display space: a soft S-curve, vibrance that lifts dull colours (sky, grass) more than already-strong liveries, and
 // warm highlights over cool shadows.
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment
@@ -445,7 +445,7 @@ function makeTextures() {
 // ribbon along the track between two lateral offsets (functions of i); always faces up
 function ribbon(T, from, to, opts) {
   const { y0 = 0, y1 = 0, vScale = 10, uScale = 0, include = null, cols = 2, color = null, profile = null } = opts;
-  const pos = [], uv = [], col = [], idx = [];
+  const pos = [], uv = [], col = [], idx = [], triI = []; // triI: each triangle's track index (to split it by stretch, see splitBig)
   const n = T.n, flip = from(0) < to(0);
   let s = 0, prevInc = false;
   for (let k = 0; k <= n; k++) {
@@ -459,7 +459,7 @@ function ribbon(T, from, to, opts) {
       }
       if (prevInc) {
         const r1 = pos.length / 3 - cols, r0 = r1 - cols;
-        for (let c = 0; c < cols - 1; c++) {
+        for (let c = 0; c < cols - 1; c++) { triI.push(i, i);
           if (!flip) idx.push(r0 + c, r0 + c + 1, r1 + c, r0 + c + 1, r1 + c + 1, r1 + c);
           else idx.push(r0 + c, r1 + c, r0 + c + 1, r0 + c + 1, r1 + c, r1 + c + 1);
         }
@@ -470,7 +470,7 @@ function ribbon(T, from, to, opts) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   if (color) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx); g.computeVertexNormals();
+  g.setIndex(idx); g.computeVertexNormals(); g.userData.triI = triI;
   return g;
 }
 function wallRibbon(T, off, side, h0, h1, vScale, include = null, offTop = null) {
@@ -529,10 +529,9 @@ function cornerStand(L, rows, white, steel, crowdMat, rng, quality) {
   for (let r = 0; r < rows; r++) { shape.lineTo(-r * depth, (r + 1) * rise); shape.lineTo(-(r + 1) * depth, (r + 1) * rise); }
   shape.lineTo(-rows * depth, 0); shape.lineTo(0, 0);
   const sg = new THREE.ExtrudeGeometry(shape, { depth: L, bevelEnabled: false }); sg.translate(0, 0, -L / 2);
-  const uv = sg.attributes.uv, p = sg.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getZ(i) / 30, p.getY(i) / (rise * 16));
-  const fans3d = quality >= 1 && rng;
-  const g = new THREE.Group(), stand = new THREE.Mesh(sg, fans3d ? Crowd.seatMaterial() : crowdMat); stand.rotation.y = -Math.PI / 2; stand.castShadow = stand.receiveShadow = true; g.add(stand);
-  if (fans3d) g.userData.fill = () => Crowd.populate(stand, L, rows, depth, rise, rng, quality);
+  const uv = sg.attributes.uv, p = sg.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getZ(i) / 64, p.getY(i) / (rise * 16)); // a painted fan (6 px of the 1024 px texture) about 0.4 m wide
+  const g = new THREE.Group(), stand = new THREE.Mesh(sg, crowdMat); stand.rotation.y = -Math.PI / 2; stand.castShadow = stand.receiveShadow = true; g.add(stand);
+  g.userData.fill = () => Crowd.addSpot(stand); // (once placed)
   const roof = new THREE.Mesh(new THREE.BoxGeometry(L * 1.02, 0.4, rows * depth + 3), white); roof.position.set(0, rows * rise + 4, -(rows * depth) / 2 - 0.5); roof.castShadow = true; g.add(roof);
   for (let k = -3; k <= 3; k++) { const c = new THREE.Mesh(new THREE.BoxGeometry(0.4, rows * rise + 4, 0.4), steel); c.position.set(k * L / 7, (rows * rise + 4) / 2, -rows * depth - 0.3); g.add(c); }
   return g;
@@ -656,10 +655,112 @@ function buildPitComplex(T, P, world, add, tx, steel, white, quality) {
   const roofP = new THREE.Mesh(new THREE.BoxGeometry(Lb, 0.6, 15), white); roofP.castShadow = true; place(roofP, mid, front + 6, Hb + 6.3);
   return { P, lights, at, hd };
 }
+// the triangles of g listed in tris, as a geometry of their own holding only the corners they use
+function geoSubset(g, tris) {
+  const src = g.index ? g.index.array : null, nv = g.attributes.position.count, map = new Int32Array(nv).fill(-1), used = [], idx = new Array(tris.length * 3);
+  let k = 0; for (const t of tris) for (let j = 0; j < 3; j++) { const v = src ? src[t * 3 + j] : t * 3 + j; let m = map[v]; if (m < 0) { m = map[v] = used.length; used.push(v); } idx[k++] = m; }
+  const out = new THREE.BufferGeometry();
+  for (const name in g.attributes) {
+    const a = g.attributes[name], sz = a.itemSize, arr = new a.array.constructor(used.length * sz);
+    for (let i = 0; i < used.length; i++) for (let c = 0; c < sz; c++) arr[i * sz + c] = a.array[used[i] * sz + c];
+    out.setAttribute(name, new THREE.BufferAttribute(arr, sz, a.normalized));
+  }
+  out.setIndex(idx); out.computeBoundingSphere();
+  return out;
+}
+// A big mesh is drawn whole (and again for the shadow map and the paint's reflection) wherever the camera looks: the road
+// round the whole circuit, its lines and verges, the barriers, the land out to the horizon. Cut into pieces, each piece is
+// culled on its own, so only what is in view is drawn. Road ribbons are cut by stretch of track; anything else by area,
+// or by its own userData.splitKey (the land: tiles near the circuit, sectors far out). Same shapes, same materials.
+function splitBig(world, T) {
+  const list = [], multi = [], empty = [];
+  world.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.noSplit) return;
+    const g = o.geometry, pos = g.attributes.position;
+    if (!pos || !pos.count || (g.index && !g.index.count)) empty.push(o); // nothing to draw (a ribbon with no stretch included): a wasted draw call
+    else if (Array.isArray(o.material)) { if (g.groups.length && o.material.every((m) => m && !m.transparent)) multi.push(o); }
+    else list.push(o);
+  });
+  for (const o of empty) o.parent.remove(o);
+  // a box with a material per face is a draw call per face: one mesh per material instead, which then batches with the rest
+  for (const o of multi) {
+    const g = o.geometry, byMat = new Map(), nTri = (g.index ? g.index.count : g.attributes.position.count) / 3;
+    for (const gr of g.groups) { const m = o.material[gr.materialIndex]; if (!m) continue; let L = byMat.get(m); if (!L) byMat.set(m, (L = [])); for (let t = gr.start / 3; t < Math.min(nTri, (gr.start + gr.count) / 3); t++) L.push(t); }
+    for (const [mat, tris] of byMat) {
+      if (!tris.length) continue;
+      const m = new THREE.Mesh(geoSubset(g, tris), mat);
+      m.castShadow = o.castShadow; m.receiveShadow = o.receiveShadow; m.renderOrder = o.renderOrder; m.visible = o.visible;
+      m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale); m.userData = Object.assign({}, o.userData);
+      o.parent.add(m); list.push(m);
+    }
+    o.parent.remove(o);
+  }
+  const N = 16, cell = 320;
+  for (const o of list) {
+    const g = o.geometry, nTri = (g.index ? g.index.count : g.attributes.position.count) / 3;
+    if (nTri < 3000 || g.groups.length > 1 || g.morphAttributes.position) continue;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    if (g.boundingSphere.radius < 200) continue;
+    const P = g.attributes.position.array, I = g.index ? g.index.array : null, triI = g.userData.triI, keyOf = o.userData.splitKey;
+    const parts = new Map();
+    for (let t = 0; t < nTri; t++) {
+      let key;
+      if (triI && triI.length === nTri) key = Math.floor((triI[t] / T.n) * N);
+      else {
+        const a = I ? I[t * 3] : t * 3, b = I ? I[t * 3 + 1] : t * 3 + 1, c = I ? I[t * 3 + 2] : t * 3 + 2;
+        const x = (P[a * 3] + P[b * 3] + P[c * 3]) / 3, z = (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3;
+        key = keyOf ? keyOf(x, z) : Math.floor(x / cell) + ',' + Math.floor(z / cell);
+      }
+      let L = parts.get(key); if (!L) parts.set(key, (L = [])); L.push(t);
+    }
+    if (parts.size < 2) continue;
+    for (const tris of parts.values()) {
+      const m = new THREE.Mesh(geoSubset(g, tris), o.material);
+      m.castShadow = o.castShadow; m.receiveShadow = o.receiveShadow; m.renderOrder = o.renderOrder; m.visible = o.visible; m.name = o.name;
+      m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+      m.userData = Object.assign({}, o.userData); delete m.userData.splitKey;
+      o.parent.add(m);
+    }
+    o.parent.remove(o); g.dispose();
+  }
+}
+// The same for big instanced sets (fence posts, tyre walls, trees, grass tufts, buildings, lamps): one set used to be
+// drawn whole, and again for the shadow map, wherever the camera looked. Split into cells, each cell is culled on its own;
+// grass cells further than it can be seen (it has faded out by 70 m) are not drawn at all (see farCells / Crowd.lod)
+function chunkInstances(world) {
+  const list = [], skip = new Set([...(Crowd.list || []), GFX.marshal && GFX.marshal.mesh]);
+  world.traverse((o) => { if (o.isInstancedMesh && o.count >= 48 && !skip.has(o) && !o.userData.dynamic) list.push(o); });
+  const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), col = new THREE.Color();
+  for (const im of list) {
+    const grass = im.material === GFX.grassMat, G = im.geometry;
+    if (!G.boundingSphere) G.computeBoundingSphere();
+    const cell = grass ? 60 : 400, cells = new Map(); // big cells: each is a draw call, and most of the saving is the shadow map's small area
+    for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m4); p.setFromMatrixPosition(m4); const k = Math.floor(p.x / cell) + ',' + Math.floor(p.z / cell); let L = cells.get(k); if (!L) cells.set(k, (L = [])); L.push(i); }
+    if (cells.size < 2) { im.frustumCulled = true; continue; }
+    const inst = Object.entries(G.attributes).filter(([, a]) => a.isInstancedBufferAttribute);
+    for (const ids of cells.values()) {
+      const n = ids.length, g = new THREE.BufferGeometry();
+      for (const k in G.attributes) if (!G.attributes[k].isInstancedBufferAttribute) g.setAttribute(k, G.attributes[k]);
+      if (G.index) g.setIndex(G.index);
+      for (const [k, a] of inst) { const sz = a.itemSize, arr = new a.array.constructor(n * sz); ids.forEach((i, j) => { for (let c = 0; c < sz; c++) arr[j * sz + c] = a.array[i * sz + c]; }); g.setAttribute(k, new THREE.InstancedBufferAttribute(arr, sz, a.normalized)); }
+      const c = new THREE.InstancedMesh(g, im.material, n);
+      ids.forEach((i, j) => { im.getMatrixAt(i, m4); c.setMatrixAt(j, m4); if (im.instanceColor) c.setColorAt(j, col.fromArray(im.instanceColor.array, i * 3)); });
+      c.castShadow = im.castShadow; c.receiveShadow = im.receiveShadow; c.renderOrder = im.renderOrder; c.layers.mask = im.layers.mask; c.name = im.name;
+      c.customDepthMaterial = im.customDepthMaterial; c.customDistanceMaterial = im.customDistanceMaterial;
+      c.position.copy(im.position); c.quaternion.copy(im.quaternion); c.scale.copy(im.scale);
+      c.userData = Object.assign({}, im.userData, { heavy: im.count > 150 }); // the paint's reflection skips the big sets (see setupRealism)
+      c.computeBoundingSphere(); // round the cell's instances (frustum culling works for the far tree cards too)
+      if (grass) { c.userData.far = 75; GFX.farCells.push(c); }
+      im.parent.add(c);
+    }
+    im.parent.remove(im); im.dispose();
+  }
+}
 // Static batching: every still scenery mesh that shares a material is welded into one mesh per stretch of track (24
 // stretches, so each still gets culled when it is out of view). Same shapes, same materials, a fraction of the draw
 // calls. Left alone: instanced meshes, anything transparent or with a custom shader, points and lines.
 function staticBatch(world, T) {
+  splitBig(world, T); chunkInstances(world);
   world.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(world.matrixWorld).invert(), groups = new Map(), step = 6, N = 24, v = new THREE.Vector3();
   const near = (x, y) => { let bi = 0, bd = Infinity; for (let i = 0; i < T.n; i += step) { const d = (T.px[i] - x) ** 2 + (T.py[i] - y) ** 2; if (d < bd) { bd = d; bi = i; } } return { i: bi, d: Math.sqrt(bd) }; };
@@ -697,7 +798,7 @@ function buildWorld(T, themeKey, quality) {
   const add = (geo, mat, o = {}) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = o.rs !== false; m.castShadow = !!o.cs; world.add(m); return m; };
   const desert = themeKey === 'desert', street = themeKey === 'street';
   // animated crowd: the texture's people bob and wave (two frames offset per column), more when cars pass
-  Crowd.spots = []; Crowd.list = [];
+  Crowd.spots = []; Crowd.list = []; GFX.farCells = [];
   const crowdMat = crowdMaterial(tx.crowd);
   GFX.crowdMat = crowdMat;
   const groundAlb = desert ? tx.sand : tx.grass, groundN = desert ? tx.sandN : tx.grassN;
@@ -772,7 +873,9 @@ function buildWorld(T, themeKey, quality) {
   tg.setAttribute('position', new THREE.BufferAttribute(tpos, 3)); tg.setAttribute('uv', new THREE.BufferAttribute(tuvA, 2)); tg.setAttribute('color', new THREE.Float32BufferAttribute(tcol, 3));
   tg.setIndex(tidx); tg.computeVertexNormals();
   const groundMat = new THREE.MeshStandardMaterial({ map: groundAlb, normalMap: groundN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95, vertexColors: true });
-  antiTile(groundMat); add(tg, groundMat);
+  antiTile(groundMat);
+  // cut into 400 m tiles round the circuit and 8 slices of the far land (see splitBig): what's behind the camera isn't drawn
+  add(tg, groundMat).userData.splitKey = (x, z) => (Math.abs(x - cx) < R0 && Math.abs(z + cy) < R0 ? Math.floor(x / 400) + ',' + Math.floor(z / 400) : 'far' + Math.floor((Math.atan2(z + cy, x - cx) / (Math.PI * 2) + 0.5) * 8) % 8);
   if (th.water) {
     const water = add(new THREE.PlaneGeometry(size * 2, size * 2), new THREE.MeshPhysicalMaterial({ color: 0x174256, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04 }), { rs: false });
     water.rotation.x = -Math.PI / 2; water.position.set(cx, -1.0, -cy);
@@ -974,8 +1077,8 @@ function buildWorld(T, themeKey, quality) {
     shape.lineTo(-rows * depth, 0); shape.lineTo(0, 0);
     const sg = new THREE.ExtrudeGeometry(shape, { depth: L * 0.85, bevelEnabled: false }); sg.translate(0, 0, -L * 0.425);
     const suv = sg.attributes.uv, spos = sg.attributes.position;
-    for (let i = 0; i < suv.count; i++) suv.setXY(i, spos.getZ(i) / 30, spos.getY(i) / (rise * 16));
-    const stand = new THREE.Mesh(sg, quality >= 1 ? Crowd.seatMaterial() : crowdMat); stand.castShadow = stand.receiveShadow = true;
+    for (let i = 0; i < suv.count; i++) suv.setXY(i, spos.getZ(i) / 64, spos.getY(i) / (rise * 16));
+    const stand = new THREE.Mesh(sg, crowdMat); stand.castShadow = stand.receiveShadow = true;
     stand.rotation.y = -Math.PI / 2;
     const standG = new THREE.Group(); standG.add(stand);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(L * 0.88, 0.5, rows * depth + 4), white); roof.position.set(0, rows * rise + 5, -(rows * depth) / 2 - 1); roof.castShadow = true; standG.add(roof);
@@ -1013,7 +1116,7 @@ function buildWorld(T, themeKey, quality) {
     GFX.bigScreen = { canvas: scv, tex: scTex, t: 0 };
     place(standG, T.wallL[mid] + 7, 0);
     GFX.mainStand = { mid, lat: T.wallL[mid] + 7 + rows * depth / 2, L: L * 0.85, top: rows * rise + 5 };
-    if (quality >= 1) { world.updateMatrixWorld(true); Crowd.populate(stand, L * 0.85, rows, depth, rise, rng, quality); }
+    world.updateMatrixWorld(true); Crowd.addSpot(stand);
     // flags on poles along the grandstand roof line
     for (let k = -5; k <= 5; k++) {
       const i = (mid + Math.round((k * L * 0.08) / T.ds) + n) % n, tm = TEAMS[(k + 5) % TEAMS.length];
@@ -2495,6 +2598,59 @@ function makeGlove(sd, team) {
   const wrist = new THREE.Object3D(); wrist.position.set(0.04 * sd, -0.065, 0.055); g.add(wrist); g.userData.wrist = wrist;
   return g;
 }
+// shadow stand-in for a detailed shape: its corners welded on a grid finer than a shadow-map texel (vertex clustering),
+// so the shadow looks the same while the shadow pass draws a fraction of the triangles. Made once per shape and cell size;
+// null when it would not save much
+const SHADOW_GEO = new WeakMap();
+function shadowGeo(g, cell) {
+  const had = SHADOW_GEO.get(g); if (had && had.cell === cell) return had.geo;
+  const P = g.attributes.position, n = P.count, I = g.index ? g.index.array : null, nT = (I ? I.length : n) / 3;
+  const ids = new Int32Array(n), keys = new Map(), acc = [];
+  for (let i = 0; i < n; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), k = ((Math.round(x / cell) + 4096) * 8192 + (Math.round(y / cell) + 4096)) * 8192 + (Math.round(z / cell) + 4096);
+    let c = keys.get(k); if (c === undefined) { c = keys.size; keys.set(k, c); acc.push(0, 0, 0, 0); }
+    ids[i] = c; acc[c * 4] += x; acc[c * 4 + 1] += y; acc[c * 4 + 2] += z; acc[c * 4 + 3]++;
+  }
+  const idx = [];
+  for (let t = 0; t < nT; t++) { const a = ids[I ? I[t * 3] : t * 3], b = ids[I ? I[t * 3 + 1] : t * 3 + 1], c = ids[I ? I[t * 3 + 2] : t * 3 + 2]; if (a !== b && b !== c && a !== c) idx.push(a, b, c); }
+  let geo = null;
+  if (idx.length / 3 < nT * 0.85) {
+    const pos = new Float32Array(keys.size * 3); for (let c = 0; c < keys.size; c++) { const w = acc[c * 4 + 3]; pos[c * 3] = acc[c * 4] / w; pos[c * 3 + 1] = acc[c * 4 + 1] / w; pos[c * 3 + 2] = acc[c * 4 + 2] / w; }
+    geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx);
+    if (!g.boundingSphere) g.computeBoundingSphere(); geo.boundingSphere = g.boundingSphere.clone();
+  }
+  SHADOW_GEO.set(g, { cell, geo });
+  return geo;
+}
+// merge the still parts under root that look the same (same kind of material, colour, finish, texture) into one mesh per
+// look, keeping the real materials: the player's steering wheel was ~50 draws (each button had its own copy of the same
+// dark plastic), every frame, in every camera. skipMats: materials changed while racing (shift lights); skipObjs: parts
+// that move (rotaries); keep: objects that must stay in the tree (the wrists the arms reach for)
+function mergeByLook(root, { skipMats = [], skipObjs = [], keep = [] } = {}) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), groups = new Map(), sm = new Set(skipMats), so = new Set(skipObjs);
+  const sig = (m) => [m.type, m.color && m.color.getHex(), m.roughness, m.metalness, m.emissive && m.emissive.getHex(), m.emissiveIntensity, m.map && m.map.uuid, m.normalMap && m.normalMap.uuid, m.side, m.clearcoat, m.vertexColors, m.flatShading, m.envMapIntensity, m.opacity].join('|');
+  root.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || !o.visible || o.morphTargetInfluences) return;
+    for (let p = o; p && p !== root; p = p.parent) if (so.has(p) || (p !== o && !p.visible)) return;
+    const m = o.material; if (!m || Array.isArray(m) || m.transparent || sm.has(m) || (m.map && m.map.isCanvasTexture) || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return;
+    const k = sig(m) + '|' + Object.keys(o.geometry.attributes).filter((a) => a === 'position' || a === 'normal' || a === 'uv').sort().join(',');
+    let L = groups.get(k); if (!L) groups.set(k, (L = [])); L.push(o);
+  });
+  const hold = new Set(); for (const k of keep) for (let p = k; p && p !== root; p = p.parent) hold.add(p);
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const names = ['position', 'normal', 'uv'].filter((a) => list.every((o) => o.geometry.attributes[a]));
+    const geos = list.map((o) => { const g0 = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); for (const a of Object.keys(g0.attributes)) if (!names.includes(a)) g0.deleteAttribute(a); g0.morphAttributes = {}; g0.clearGroups(); return g0.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)); });
+    let merged = null; try { merged = mergeGeometries(geos, false); } catch (e) { merged = null; }
+    geos.forEach((g0) => g0.dispose()); if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, list[0].material);
+    mesh.castShadow = list.some((o) => o.castShadow); mesh.receiveShadow = list.some((o) => o.receiveShadow); root.add(mesh);
+    for (const o of list) { if (hold.has(o)) { o.visible = false; continue; } if (o.parent) o.parent.remove(o); if (o.geometry !== merged) o.geometry.dispose(); }
+  }
+  const empty = (o) => { for (const c of o.children.slice()) empty(c); if (o !== root && !hold.has(o) && !so.has(o) && !o.children.length && !o.isMesh && o.parent) o.parent.remove(o); };
+  empty(root);
+}
 // weld every still part under a group into one shape (each part keeps its colour, baked into the vertices): one draw
 // instead of dozens. Used for the other cars' steering wheels, which nobody sees up close. The original parts stay in
 // the hierarchy, hidden, so anything that aims at them (the arms at the wrists) still works.
@@ -2507,14 +2663,21 @@ function bakeMerge(root, keep = []) {
     if (!o.isMesh || o.isSkinnedMesh || !o.visible) return;
     for (let p = o.parent; p && p !== root; p = p.parent) if (!p.visible) return;
     const m = o.material; if (!m || Array.isArray(m) || m.transparent || (m.map && m.map.isCanvasTexture)) return; // live screens stay as they are
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-    if (!g.attributes.normal) g.computeVertexNormals();
-    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
-    const c = m.map ? new THREE.Color(0x1d1f23) : m.color ? m.color.clone() : new THREE.Color(0xffffff); // textured parts are the carbon
-    if (m.emissive && m.emissiveIntensity) c.add(m.emissive.clone().multiplyScalar(Math.min(1, m.emissiveIntensity * 0.4)));
-    const n = g.attributes.position.count, col = new Float32Array(n * 3); for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); parts.push(g); o.visible = false; merged.push(o);
+    const base = new THREE.Color(m.map ? 0x1d1f23 : m.color ? m.color.getHex() : 0xffffff); // textured parts are the carbon
+    if (m.emissive && m.emissiveIntensity) base.add(m.emissive.clone().multiplyScalar(Math.min(1, m.emissiveIntensity * 0.4)));
+    const im = new THREE.Matrix4(), ic = new THREE.Color();
+    for (let i = 0; i < (o.isInstancedMesh ? o.count : 1); i++) { // an instanced set (the shift lights): each one in place
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      const mw = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+      if (o.isInstancedMesh) { o.getMatrixAt(i, im); mw.multiply(im); }
+      g.applyMatrix4(mw);
+      const c = o.isInstancedMesh && o.instanceColor ? base.clone().multiply(ic.fromArray(o.instanceColor.array, i * 3)) : base;
+      const n = g.attributes.position.count, col = new Float32Array(n * 3); for (let j = 0; j < n; j++) { col[j * 3] = c.r; col[j * 3 + 1] = c.g; col[j * 3 + 2] = c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); parts.push(g);
+    }
+    o.visible = false; merged.push(o);
   });
   if (!parts.length) return null;
   const mesh = new THREE.Mesh(mergeGeometries(parts, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 }));
@@ -2575,15 +2738,17 @@ function makeSteeringWheel(team, lite = false) {
   // shift-light LEDs: 15 across the top, 3 flag lights each side
   const leds = [], ledGeo = new THREE.CylinderGeometry(0.0034, 0.0034, 0.004, 12).rotateX(Math.PI / 2);
   const ledColors = [...Array(15)].map((_, k) => (k < 5 ? 0x22ff55 : k < 10 ? 0xff2222 : 0x3366ff));
-  for (let k = 0; k < 15; k++) {
-    const m = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: ledColors[k], emissiveIntensity: 0, roughness: 0.3 });
-    const l = new THREE.Mesh(ledGeo, m); l.position.set(-0.07 + k * 0.01, 0.061, zf + 0.002); face.add(l); leds.push(m);
-  }
+  // the 15 shift lights and 6 flag lights: one instanced draw (was 21), each light's colour set when it changes; the race
+  // code sets .emissiveIntensity on each light as before (0 = off, dark; above 1 glows into the bloom)
+  const ledM = new THREE.InstancedMesh(ledGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), 21), lc = new THREE.Color(), lm4 = new THREE.Matrix4();
+  const light = (k, x, y, hex) => {
+    lm4.makeTranslation(x, y, zf + 0.002); ledM.setMatrixAt(k, lm4); ledM.setColorAt(k, lc.setHex(0x111111));
+    let cur = 0; return { get emissiveIntensity() { return cur; }, set emissiveIntensity(v) { if (v === cur) return; cur = v; ledM.setColorAt(k, v > 0 ? lc.setHex(hex).multiplyScalar(v) : lc.setHex(0x111111)); ledM.instanceColor.needsUpdate = true; } };
+  };
+  for (let k = 0; k < 15; k++) leds.push(light(k, -0.07 + k * 0.01, 0.061, ledColors[k]));
   const flags = [];
-  for (const sd of [1, -1]) for (let k = 0; k < 3; k++) {
-    const m = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xb46bff, emissiveIntensity: 0, roughness: 0.3 });
-    const l = new THREE.Mesh(ledGeo, m); l.position.set(0.105 * sd, 0.03 - k * 0.011, zf + 0.002); face.add(l); flags.push(m);
-  }
+  for (const sd of [1, -1]) for (let k = 0; k < 3; k++) flags.push(light(15 + flags.length, 0.105 * sd, 0.03 - k * 0.011, 0xb46bff));
+  ledM.computeBoundingSphere(); face.add(ledM);
   // buttons
   const btn = (x, y, col, r = 0.0065) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.006, 16).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: col, roughness: 0.35 })); b.position.set(x, y, zf + 0.003); face.add(b); };
   btn(-0.085, 0.043, 0xf2f2f2); btn(-0.085, 0.017, 0xf6c400); btn(-0.085, -0.009, 0x1e88e5); btn(0.085, 0.043, 0xb46bff); btn(0.085, 0.017, 0x2b2b2b); btn(0.085, -0.009, 0x2b2b2b);

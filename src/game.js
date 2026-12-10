@@ -50,6 +50,14 @@ const App = {
     this.gpuName = this.gpu.replace(/^ANGLE \((.*)\)$/, '$1').replace(/Direct3D.*$|\(0x[0-9a-f]+\)|vs_\d_\d.*$/gi, '').replace(/,\s*$/, '').split(',').slice(-1)[0].trim().slice(0, 48);
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.86;
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // the shadow pass draws the cars' detailed parts as their simplified stand-ins (a rival's body ~23k triangles -> a few
+    // thousand, a helmet 17k -> a few hundred): the shadow can't show the difference
+    { const SM = renderer.shadowMap, smr = SM.render.bind(SM); SM.render = (lights, scene, cam) => {
+      if (!SM.enabled || (!SM.autoUpdate && !SM.needsUpdate) || !SHADOW_SWAP.size) return smr(lights, scene, cam);
+      const sw = [], cell = this.shadowCell || 0.035;
+      for (const o of SHADOW_SWAP) if (o.castShadow && o.parent) { const g = shadowGeo(o.geometry, cell); if (g) { sw.push(o, o.geometry); o.geometry = g; } }
+      try { smr(lights, scene, cam); } finally { for (let i = 0; i < sw.length; i += 2) sw[i].geometry = sw[i + 1]; }
+    }; }
     GFX.maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), [2, 4, 16, 16][settings.quality] || 16); // fewer texture samples on Low/Medium
     GFX.tex = makeTextures();
     GFX.geo = makeCarGeometries();
@@ -123,15 +131,26 @@ const App = {
       // the AO pass draws the scene again for its depth and normals: leave out what it can't visibly shade (the crowd)
       const ov = ao.overrideVisibility.bind(ao); ao.overrideVisibility = () => { ov(); ao.scene.traverse((o) => { if (o.userData.noAO && o.visible) { ao._visibilityCache.set(o, true); o.visible = false; } }); };
     }
-    // guard: any NaN/inf pixel would otherwise be smeared across the screen by bloom
-    comp.addPass(new ShaderPass({
-      uniforms: { tDiffuse: { value: null } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); if (any(isnan(c.rgb)) || any(isinf(c.rgb))) c.rgb = vec3(0.0); gl_FragColor = vec4(min(c.rgb, vec3(12.0)), c.a); }',
-    }));
+    // bloom works out its glow (from the brightest parts, at half size and below) but doesn't add it onto the picture: the
+    // finish pass below adds it while it reads the picture anyway (one full-screen read and write fewer; the separate
+    // invalid-pixel guard pass is gone too). Its bright-pass
+    // clears any invalid (NaN/inf) pixel first, so one can't be smeared over the screen by the glow
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.26, 0.5, 1.05);
+    this.bloom.blendMaterial.visible = false;
+    { const hp = this.bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); if ( any( isnan( texel ) ) || any( isinf( texel ) ) ) texel = vec4( 0.0 ); texel.rgb = min( texel.rgb, vec3( 12.0 ) );'); hp.needsUpdate = true; }
     comp.addPass(this.bloom);
-    comp.addPass(new OutputPass());
+    // finish: the glow added, invalid pixels cleared, the film tone curve and the screen's colour space (what OutputPass did)
+    const finish = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, tBloom: { value: null }, toneMappingExposure: { value: r.toneMappingExposure } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: `uniform sampler2D tDiffuse, tBloom; varying vec2 vUv;
+        #include <tonemapping_pars_fragment>
+        void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb + texture2D(tBloom, vUv).rgb; c = any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : min(c, vec3(12.0));
+          gl_FragColor = sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.0)); }`,
+    });
+    finish.material.toneMapped = false; // (it applies the curve itself)
+    finish.uniforms.tBloom.value = this.bloom.renderTargetsHorizontal[0].texture; // (ShaderPass copies its uniforms: point at the live glow, not a copy)
+    comp.addPass(finish);
     const grade = new ShaderPass({
       // broadcast-style grade: speed blur toward the edges, slight fringing, sharpen, S-curve contrast, warm highlights / cool shadows
       uniforms: { tDiffuse: { value: null }, vig: { value: 0.3 }, speed: { value: 0 }, texel: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) }, heatPos: { value: new THREE.Vector2(-1, -1) }, heatR: { value: 0 }, heatT: { value: 0 }, aspect: { value: 1.7 } },
@@ -194,8 +213,8 @@ const App = {
     mats.forEach((m) => { m.envMapIntensity = 1.15; });
     // the reflection view skips the thousands of instanced fans, flags, trees and tufts: invisible in a car's paint, but
     // most of the cost; and it renders the four side faces in turn, the sky/ground faces only now and then (steady cost)
-    const heavy = []; this.scene.traverse((o) => { if ((o.isInstancedMesh && o.count > 150) || o.isPoints) heavy.push(o); });
-    cam.children.forEach((c) => { c.far = 350; c.updateProjectionMatrix(); });
+    const heavy = []; this.scene.traverse((o) => { if ((o.isInstancedMesh && (o.count > 150 || o.userData.noAO || o.userData.heavy)) || o.isPoints) heavy.push(o); });
+    cam.children.forEach((c) => { c.far = 250; c.updateProjectionMatrix(); }); // beyond that, scenery is a speck in the paint
     this.reflect = { rt, cam, n: 0, mats, heavy, order: [0, 4, 1, 5], k: 0, pm: new THREE.PMREMGenerator(this.renderer), pmrt: null };
     // lens flare: a soft glow on the sun plus ghosts along the line through the centre of the frame
     const tex = (stops, size = 128) => { const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'), gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2); stops.forEach(([o, col]) => gr.addColorStop(o, col)); g.fillStyle = gr; g.fillRect(0, 0, size, size); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
@@ -243,13 +262,18 @@ const App = {
   },
   realismFrame(P, cam) {
     const R = this.reflect;
-    if (R && P.mesh) {
+    // phones and tablets: a face every second frame (a full turn of the cube still takes about a seventh of a second)
+    if (R && R.primed && IS_TOUCH && (R.alt = !R.alt)) R.skip = true; else if (R) R.skip = false;
+    if (R && P.mesh && !R.skip) {
       // one face of the reflection cube per frame, so the cost is small and the same every frame (no stutter)
       const r = this.renderer, cc = R.cam;
       // side faces in turn; every 8th cycle also the up/down faces (sky and tarmac barely change)
       const cyc = Math.floor(R.n / 4), f = R.n % 4 === 3 && cyc % 8 === 0 && R.k++ % 2 === 0 ? (R.k % 4 < 2 ? 2 : 3) : R.order[R.n % 4]; R.n++;
       if (R.n % 4 === 1) { P.mesh.grp.getWorldPosition(cc.position); cc.position.y += 0.9; cc.updateMatrixWorld(); }
       R.heavy.forEach((o) => { o.userData.rv = o.visible; o.visible = false; });
+      // other cars only close by (further away they are a few pixels in the paint, and each is dozens of draws)
+      const cars = this.session && this.session.race ? this.session.race.cars : [], hid = [];
+      for (const c of cars) if (c !== P && c.mesh && c.mesh.grp.visible && (c.x - P.x) ** 2 + (c.y - P.y) ** 2 > 900) { c.mesh.grp.visible = false; hid.push(c.mesh.grp); }
       if (cc.coordinateSystem !== r.coordinateSystem) { cc.coordinateSystem = r.coordinateSystem; cc.updateCoordinateSystem(); }
       const vis = P.mesh.grp.visible, flareVis = this.flare ? this.flare.visible : false;
       P.mesh.grp.visible = false; if (this.flare) this.flare.visible = false;
@@ -260,7 +284,7 @@ const App = {
       const faces = R.primed ? [f] : [0, 1, 2, 3, 4, 5];
       if (!R.primed) { P.mesh.grp.getWorldPosition(cc.position); cc.position.y += 0.9; cc.updateMatrixWorld(); }
       try { for (const fc of faces) { r.setRenderTarget(R.rt, fc); r.render(this.scene, cc.children[fc]); } }
-      finally { r.setRenderTarget(prev); r.shadowMap.autoUpdate = shadows; R.heavy.forEach((o) => { o.visible = o.userData.rv; }); P.mesh.grp.visible = vis; } if (this.flare) this.flare.visible = flareVis;
+      finally { r.setRenderTarget(prev); r.shadowMap.autoUpdate = shadows; R.heavy.forEach((o) => { o.visible = o.userData.rv; }); hid.forEach((g) => (g.visible = true)); P.mesh.grp.visible = vis; } if (this.flare) this.flare.visible = flareVis;
       // a fresh blurred copy for the paint every second cycle, made here between draws: three.js would otherwise make it
       // lazily in the middle of drawing (even while drawing into this cube), which corrupts the picture
       if (!R.primed || R.n % 8 === 0) {
@@ -402,7 +426,7 @@ const App = {
     this.scene.remove(this.worldRoot);
     // everything the session made, the parts detached from distant cars included (see disposeTree)
     disposeTree(this.worldRoot);
-    for (const r of DETACHED) disposeTree(r); DETACHED.clear();
+    for (const r of DETACHED) disposeTree(r); DETACHED.clear(); SHADOW_SWAP.clear();
     this.worldRoot = null;
   },
   buildScene(T, todOverride) {
@@ -447,6 +471,7 @@ const App = {
     this.renderer.shadowMap.type = q <= 1 || (IS_TOUCH && q <= 2) ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; // Low and Medium (and High on phones and tablets): one shadow lookup instead of a soft filter for every lit pixel
     const ext = q === 0 ? 38 : q === 3 ? 48 : 60, sc = sun.shadow.camera; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 600;
     sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03; sun.shadow.radius = 3;
+    this.shadowCell = ((2 * ext) / sun.shadow.mapSize.x) * 0.9; // the car parts' shadow stand-ins weld corners finer than this (see shadowGeo)
     root.add(sun); root.add(sun.target); this.sun = sun;
     this.scene.add(root);
     Hud.buildMap(T);
@@ -610,6 +635,8 @@ const App = {
     const sw = makeSteeringWheel(car.team); m.sw = sw;
     m.swSimple.forEach((o) => (o.visible = false));
     m.swSpin.add(sw.g);
+    // one draw per look instead of one per part (the shift lights, the flag lights and the rotaries stay their own)
+    mergeByLook(sw.g, { skipMats: [...sw.leds, ...sw.flags], skipObjs: sw.rotaries, keep: sw.wrists });
     // forearms run to the wrists of the detailed gloves
     m.arms.forEach((a, i) => { a.hand = sw.wrists[i]; a.hand.userData.wrist = true; });
     if (m.avatar && m.avatar.hands) m.avatar.hands.visible = false;
@@ -1153,12 +1180,6 @@ const App = {
     PitCrew.update(dt, race, this.audio, this.camera.position);
     this.weatherVisuals(dt, race);
     Crowd.update(dt, race, P);
-    // crowd: always a little movement, jumping when cars are close to the camera or at the start
-    if (GFX.crowdMat) {
-      const u = GFX.crowdMat.userData; u.time.value += dt;
-      const near = race.cars.some((c) => (c.x - P.x) ** 2 + (c.y - P.y) ** 2 < 900 && c !== P) || race.phase !== 'green' || race.greenT < 8 || P.finished;
-      u.excite.value += ((near ? 1 : 0.25) - u.excite.value) * Math.min(1, dt * 2);
-    }
     // camera
     const cam = this.camera, O = S.orbit, mode = O && O.on ? 'orbit' : S.camMode;
     if (O) this.orbitEase(O, dt);
@@ -1225,8 +1246,7 @@ const App = {
     // mirrors
     if (S.mirror && (mode === 'cockpit' || mode === 'tcam')) {
       // each glass looks back and slightly outward from where it sits; a mirror updates every other frame, the two sides
-      // in turn (each about 15 times a second at 60 fps), and without the crowd: the fans are one big batch, so a sliver
-      // of grandstand in a mirror the size of a stamp would draw all of them
+      // in turn (each about 15 times a second at 60 fps)
       S.mirror.f = (S.mirror.f || 0) + 1;
     }
     if (S.mirror && (mode === 'cockpit' || mode === 'tcam') && S.mirror.f % 2 === 0) {
@@ -1308,7 +1328,9 @@ function liteMaterials(root) {
 }
 // a distant car's driver and steering wheel (about 170 objects with the driver's skeleton) leave the scene graph, so
 // three.js doesn't work out their positions every frame for nothing; they go back when the car comes close
-const DETACHED = new Set(); // detached parts: still freed when the scene is cleared
+const DETACHED = new Set();
+// car parts drawn into the shadow map as their simplified stand-ins (see shadowGeo): bodies, helmets
+const SHADOW_SWAP = new Set(); // detached parts: still freed when the scene is cleared
 // free a part of the scene: geometry, materials and every picture they use (not just .map: normal, roughness, emissive...
 // and a car's own decals) and the drivers' skeleton data. The shared sets (GFX.geo / mats / tex) and cached pictures
 // (userData.keep) stay. Without this a phone ran out of graphics memory over a few sessions (about 35 pictures were left
@@ -1343,6 +1365,9 @@ function carDetailLOD(m) {
   m.detail = []; m.shadowed = [];
   const body27 = new Set(m.modelBody.userData.parts || []);
   m.grp.traverse((o) => { if (!(o.isMesh || o.isPoints)) return; if (o.castShadow) m.shadowed.push(o); if (o === m.modelBody || body27.has(o) || keep.has(o.geometry)) return; m.detail.push(o); });
+  // detailed shadow casters get a stand-in for the shadow map, made now (every level of detail) so racing never waits on it
+  const tris = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3, cell = App.shadowCell || 0.035;
+  for (const o of m.shadowed) if (o.isMesh && !o.isSkinnedMesh && !o.isInstancedMesh && !o.morphTargetInfluences && tris(o.geometry) > 1500) { SHADOW_SWAP.add(o); for (const g of o.userData.lod || [o.geometry]) shadowGeo(g, cell); }
 }
 const _v = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3(), _pole = new THREE.Vector3();
@@ -1422,14 +1447,14 @@ class Skids {
     const tex = new THREE.CanvasTexture(c);
     const mat = new THREE.MeshBasicMaterial({ color: 0x0b0b0b, alphaMap: tex, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -24 });
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.3).rotateX(-Math.PI / 2), mat, this.N);
-    this.mesh.frustumCulled = false; this.mesh.count = 0; root.add(this.mesh);
+    this.mesh.frustumCulled = false; this.mesh.count = 0; this.mesh.visible = false; root.add(this.mesh); // drawn once there is a mark
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.up = new THREE.Vector3(0, 1, 0);
   }
   add(x0, y0, x1, y1) {
     const len = Math.hypot(x1 - x0, y1 - y0); if (len < 0.05) return;
     this.q.setFromAxisAngle(this.up, Math.atan2(y1 - y0, x1 - x0));
     this.m4.compose(new THREE.Vector3((x0 + x1) / 2, 0.012, -(y0 + y1) / 2), this.q, new THREE.Vector3(len + 0.05, 1, 1));
-    this.mesh.setMatrixAt(this.k, this.m4); this.k = (this.k + 1) % this.N; this.mesh.count = Math.max(this.mesh.count, this.k || this.N);
+    this.mesh.setMatrixAt(this.k, this.m4); this.k = (this.k + 1) % this.N; this.mesh.count = Math.max(this.mesh.count, this.k || this.N); this.mesh.visible = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
   update(c) {
