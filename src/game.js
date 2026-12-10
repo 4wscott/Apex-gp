@@ -96,7 +96,8 @@ const App = {
     const unlock = () => { wake(); if (this.audio.ctx && this.audio.ctx.state === 'running') ['pointerdown', 'touchend', 'click', 'keydown'].forEach((e) => removeEventListener(e, unlock, true)); };
     ['pointerdown', 'touchend', 'click', 'keydown'].forEach((e) => addEventListener(e, unlock, true));
     // coming back to the app after switching away: resume the audio
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.audio.ctx) { this.audio.ctx.resume(); applyAudioSession(); } });
+    // (away from the app the frames stop: the showroom engine must not hang on whatever note it was playing)
+    document.addEventListener('visibilitychange', () => { if (!this.audio.ctx) return; if (!document.hidden) { this.audio.ctx.resume(); applyAudioSession(); } else if (!this.session) this.audio.silence(); });
     this.particles = new Particles(this.scene);
     this.hdriCache = {};
     this.setupComposer();
@@ -562,6 +563,7 @@ const App = {
     const T = this.getTrack(cfg ? cfg.track : settings.track);
     $('#loading').innerHTML = '<span>Building circuit…</span>' + (cfg && cfg.career && !cfg.sprint ? CareerGoals.briefHTML() : ''); // the weekend's objectives while it loads
     $('#loading').hidden = false; $('#menu').hidden = true; document.activeElement?.blur?.(); // menu focus must not hold on to keys in the car
+    this.audio.silence(); if (this.rev) this.rev.q = []; // the showroom engine stops before the circuit build holds up the frames
     setTimeout(() => {
       this.buildScene(T, cfg && cfg.tod);
       this.previewCar = null; this.fireworks = null;
@@ -811,6 +813,7 @@ const App = {
     if (!this.spinDrag && performance.now() - (this.spinTouched || 0) > 2500) this.previewSpin += dt * 0.22;
     this.previewCar.grp.rotation.y = this.previewYaw + this.previewSpin;
     updateArms(this.previewCar); // the driver's hands on the wheel (in races this runs with the cars' updates)
+    const rev = this.showroomEngine(dt);
     const c = this.previewCar.grp.position, T = this.previewTrack, i = this.previewSpot;
     // a long lens on the car: it fills the screen
     const asp = this.camera.aspect, vf = asp < 1.2 ? 26 + (1.2 - asp) * 32 : 26; // tall screens: a wider lens, so the camera needn't back off so far
@@ -823,7 +826,7 @@ const App = {
       // just far enough to fit that across the screen (or up it, on a tall screen), from a little above, so the car fills the view
       const rad = 2.75, wid = 2 * rad + 0.3, ht = 1.3;
       const tv = Math.tan(vf * Math.PI / 360), th = tv * asp, fill = 0.84, band = innerHeight < 500 ? 0.56 : 0.64; // band: the height left between the menu bars
-      const D = Math.max(wid / (2 * th * fill), ht / (2 * tv * band)), elev = 0.17;
+      const D = Math.max(wid / (2 * th * fill), ht / (2 * tv * band)), elev = 0.075; // low, near the car's own height: it looks bigger
       // from the grandstand side of the track, a little ahead of the car, looking across at the pit wall and the garages (no crowd)
       // never outside the barrier (a catch fence in front of the lens): where the track is too narrow for the distance, the
       // camera swings round to look along the track instead (cached until the spot or the screen changes)
@@ -843,8 +846,81 @@ const App = {
       const look = new THREE.Vector3(c.x, c.y + 0.45, c.z);
       const p = look.clone().addScaledVector(d, D * Math.cos(elev)); p.y += D * Math.sin(elev);
       this.camera.position.copy(p); this.camera.lookAt(look);
+      // near the limiter the picture trembles with the engine (not with reduced motion)
+      const shake = rev > 0.55 && !REDUCED_MOTION ? 0.0016 * ((rev - 0.55) / 0.45) ** 2 : 0;
+      if (shake) { this.camera.rotateX((Math.random() - 0.5) * shake); this.camera.rotateY((Math.random() - 0.5) * shake); }
     }
     if (this.sun) { this.sun.target.position.copy(c); this.sun.position.copy(c).addScaledVector(this.sunDir, 150); }
+    // hot air shimmers above the exhaust while the engine runs, more when it revs
+    if (this.grade) {
+      const U = this.grade.uniforms, E = this.rev; U.heatT.value += dt; U.aspect.value = innerWidth / innerHeight; U.heatR.value = 0;
+      if (E && E.fired) {
+        const b = this.previewCar.body; b.updateMatrixWorld(); this.camera.updateMatrixWorld();
+        const ex = new THREE.Vector3(-2.45, 0.62, 0).applyMatrix4(b.matrixWorld), dist = ex.distanceTo(this.camera.position); ex.project(this.camera);
+        if (ex.z < 1 && Math.abs(ex.x) < 1.2 && Math.abs(ex.y) < 1.2) { U.heatPos.value.set(ex.x * 0.5 + 0.5, ex.y * 0.5 + 0.5); U.heatR.value = clamp(0.9 / dist, 0.01, 0.12) * (0.55 + 0.45 * rev); }
+      }
+    }
+  },
+  // the car on show is running. It fires up with the first tap (the first moment a browser allows sound), then idles; every
+  // few seconds the driver blips the throttle, and a tap on the car revs it (quick taps: all the way to the limiter). Lifting
+  // from high revs pops and crackles in the exhaust, with a flame for each pop; the chassis rocks with the engine's torque.
+  // Returns how hard it is revving, 0-1.
+  showroomEngine(dt) {
+    const A = this.audio, car = this.previewCar, IDLE = 4300, LIM = 12000;
+    const E = (this.rev = this.rev || { rpm: 0, thr: 0, q: [], wait: 6, pops: [], fired: false, on: false, roll: 0, rollV: 0, lastThr: 0, tapT: -9 });
+    const menu = $('#menu'), shown = !menu.hidden, drawer = !!menu.dataset.drawer, now = performance.now() / 1000;
+    const live = !!(A.ctx && A.ctx.state === 'running') && shown;
+    if (live && !E.fired) { E.fired = true; E.q = [[-1, 0.55], [1, 0.3], [0, 0.45], [0.85, 0.14]]; E.wait = 7; } // crank, catch, a rev to say hello
+    if (!E.fired) return 0;
+    // the throttle: a queue of [throttle, seconds] steps, or an idle wait until the next blip
+    const st = E.q[0];
+    if (st) { E.thr = st[0]; st[1] -= dt; if (st[1] <= 0) E.q.shift(); }
+    else { E.thr = 0; if (shown && !drawer && (E.wait -= dt) <= 0) { E.q = this.revPattern(Math.random()); E.wait = 6 + Math.random() * 5; } }
+    const prev = E.rpm;
+    if (E.thr < 0) E.rpm = 650 + 300 * Math.abs(Math.sin(now * 13)); // the starter turning it over, one compression at a time
+    else { const tgt = IDLE + E.thr * (LIM + 400 - IDLE); E.rpm = Math.min(LIM, E.rpm + (tgt - E.rpm) * (1 - Math.exp(-dt * (tgt > E.rpm ? 7 : 3.2)))); }
+    let thr = E.thr < 0 ? 0.3 : Math.max(E.thr, 0.06);
+    if (E.rpm > LIM - 60 && E.thr > 0.8 && Math.floor(now * 25) % 2) thr *= 0.35; // the limiter cutting the ignition
+    // lifting off from high revs: unburnt fuel pops in the exhaust (sound and flame together)
+    if (E.lastThr > 0.6 && E.thr < 0.15 && E.rpm > 8500) {
+      const at = A.ctx ? A.crackle(4 + Math.floor(Math.random() * 5)) : [0.05, 0.2, 0.35];
+      at.forEach((t) => E.pops.push(now + t));
+    }
+    E.lastThr = E.thr;
+    if (live) {
+      E.on = true;
+      A.player.low.gain.setTargetAtTime(0, A.ctx.currentTime, 0.15); A.player.high.gain.setTargetAtTime(2.5, A.ctx.currentTime, 0.15); // the outside sound
+      A.setEngine(A.player, E.rpm, thr, (drawer ? 0.2 : 0.42) + Math.max(0, E.thr) * 0.16); // idle well under race volume, revs a touch over it
+    } else if (E.on) { E.on = false; if (A.ctx) A.setEngine(A.player, IDLE, 0, 0); }
+    // torque reaction: the engine speeding up rolls the chassis on its springs one way, slowing down the other
+    const acc = (E.rpm - prev) / Math.max(dt, 1e-3), push = clamp(acc / 40000, -0.4, 1) * 0.012;
+    E.rollV += ((push - E.roll) * 170 - E.rollV * 9) * dt; E.roll += E.rollV * dt;
+    car.body.rotation.x = E.roll + (E.thr < 0 ? 0.002 * Math.sin(now * 26) : 0);
+    // exhaust flames: a short flash for each pop
+    E.pops = E.pops.filter((t) => t > now - 0.06);
+    let flash = 0; E.pops.forEach((t) => { const k = (now - t) / 0.05; if (k >= 0 && k < 1) flash = Math.max(flash, 1 - k); });
+    if (flash > 0 && !car.flame && GFX.tex) {
+      const f = (car.flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: GFX.tex.spark, color: new THREE.Color(3, 1.35, 0.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
+      f.position.set(-2.38, 0.555, 0); car.body.add(f);
+    }
+    if (car.flame) {
+      car.flame.visible = flash > 0;
+      if (flash > 0) { const s = (0.16 + Math.random() * 0.2) * (0.5 + flash * 0.5); car.flame.scale.set(s * 1.4, s, 1); car.flame.position.x = -2.38 - s * 0.35; car.flame.material.opacity = flash; }
+    }
+    return clamp((E.rpm - IDLE) / (LIM - IDLE), 0, 1);
+  },
+  // a burst of throttle: [throttle, seconds] steps
+  revPattern(r) {
+    if (r < 0.3) return [[1, 0.16]];
+    if (r < 0.65) return [[1, 0.13], [0, 0.2], [1, 0.22]];
+    if (r < 0.85) return [[0.7, 0.12], [0, 0.15], [0.9, 0.15], [0, 0.18], [1, 0.4]];
+    return [[1, 0.75]]; // held to the limiter
+  },
+  // a tap on the showroom car: a rev, and quick taps hold it on the limiter
+  revTap() {
+    const E = this.rev, now = performance.now() / 1000; if (!E || !E.fired || E.q.some((s) => s[0] < 0)) return; // (not while it's starting)
+    const quick = now - E.tapT < 1.6; E.tapT = now; if (E.q.length && !quick) return;
+    E.q = quick ? [[1, 0.75]] : this.revPattern(Math.random() * 0.65); E.wait = Math.max(E.wait, 5);
   },
   applyPlayerControls(inp, P, race) {
     const S = this.session;
@@ -1297,6 +1373,7 @@ const App = {
 
 // iPhone: web audio is muted by the silent switch unless the page asks for media playback. iOS 17+ has
 // navigator.audioSession; older iOS switches category when an <audio> element plays, so a silent loop is started.
+const REDUCED_MOTION = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } })();
 const applyAudioSession = () => {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* not supported */ }
   if (!/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || !('ontouchend' in document)) return;
@@ -2175,11 +2252,15 @@ const Menu = {
     $$('.tab').forEach((t) => (t.onclick = () => { $$('.tab').forEach((x) => x.setAttribute('aria-selected', x === t)); $$('.panel').forEach((p) => (p.hidden = p.id !== t.dataset.panel)); }));
     $('#start').onclick = () => { if (settings.touchSteer === 'tilt' && (IS_TOUCH || settings.touch === 'on')) Tilt.ask(); (settings.mode === 'race' && settings.weekend !== 'race' ? Weekend.begin() : App.start()); };
     Setup.init();
-    // drag the empty showroom to spin the car
+    // drag the empty showroom to spin the car, tap it to rev the engine
     const menu = $('#menu');
-    menu.addEventListener('pointerdown', (e) => { if (e.target !== menu) return; App.spinDrag = { x: e.clientX }; menu.setPointerCapture(e.pointerId); });
+    menu.addEventListener('pointerdown', (e) => { if (e.target !== menu) return; App.spinDrag = { x: e.clientX, x0: e.clientX, t0: performance.now() }; menu.setPointerCapture(e.pointerId); });
     menu.addEventListener('pointermove', (e) => { if (!App.spinDrag) return; App.previewSpin += (e.clientX - App.spinDrag.x) * 0.012; App.spinDrag.x = e.clientX; });
-    const endSpin = () => { if (App.spinDrag) { App.spinDrag = null; App.spinTouched = performance.now(); } };
+    const endSpin = (e) => {
+      const d = App.spinDrag; if (!d) return; App.spinDrag = null;
+      if (e.type === 'pointerup' && Math.abs(e.clientX - d.x0) < 8 && performance.now() - d.t0 < 400) App.revTap(); // a tap, not a drag: rev it
+      else App.spinTouched = performance.now();
+    };
     menu.addEventListener('pointerup', endSpin); menu.addEventListener('pointercancel', endSpin);
     // showroom keys, like the bumpers in console racers: Q/E change mode, Enter starts, Esc closes a panel
     addEventListener('keydown', (e) => {
