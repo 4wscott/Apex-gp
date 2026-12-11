@@ -369,7 +369,22 @@ function makeTextures() {
   }, { clamp: true });
   tx.spark = canvasTex(64, 64, (g) => { const gr2 = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr2.addColorStop(0, 'rgba(255,255,255,1)'); gr2.addColorStop(0.25, 'rgba(255,200,110,0.9)'); gr2.addColorStop(1, 'rgba(255,120,0,0)'); g.fillStyle = gr2; g.fillRect(0, 0, 64, 64); });
   tx.smoke = canvasTex(64, 64, (g) => { const gr2 = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr2.addColorStop(0, 'rgba(235,235,235,0.5)'); gr2.addColorStop(1, 'rgba(235,235,235,0)'); g.fillStyle = gr2; g.fillRect(0, 0, 64, 64); });
-  tx.blob = canvasTex(128, 64, (g) => { const gr2 = g.createRadialGradient(64, 32, 4, 64, 32, 62); gr2.addColorStop(0, 'rgba(0,0,0,0.7)'); gr2.addColorStop(1, 'rgba(0,0,0,0)'); g.setTransform(1, 0, 0, 0.5, 0, 16); g.fillStyle = gr2; g.fillRect(0, -32, 128, 128); }, { clamp: true });
+  // the car's ground shadow (the light the car keeps off the road from the sky): dark where the tyres touch, darker under
+  // the floor, a soft fade round the outside. Without it the car seems to hover, most of all on phones, which have no
+  // contact-shadow pass. Drawn on the 6.4 x 2.8 m plane under the car (x forward, 40 px a metre); soft edges come from
+  // canvas shadows (every browser has them), the shape itself drawn off the canvas
+  tx.blob = canvasTex(256, 112, (g, W, H) => {
+    const M = 40, X = (x) => (x + 3.2) * M, Z = (z) => (z + 1.4) * M, off = W * 2;
+    const soft = (a, blur, path) => { g.save(); g.shadowColor = `rgba(0,0,0,${a})`; g.shadowBlur = blur * M; g.shadowOffsetX = off; g.fillStyle = '#000'; g.translate(-off, 0); g.beginPath(); path(); g.fill(); g.restore(); };
+    const rr = (x0, z0, x1, z1, r) => { const x = X(x0), y = Z(z0), w = (x1 - x0) * M, h = (z1 - z0) * M; g.roundRect ? g.roundRect(x, y, w, h, r * M) : g.rect(x, y, w, h); };
+    soft(0.4, 0.55, () => rr(-2.6, -0.95, 2.45, 0.95, 0.5)); // all round: the sky the whole car hides
+    soft(0.6, 0.22, () => rr(-2.45, -0.72, 1.95, 0.72, 0.25)); // under the floor, a few centimetres off the road
+    soft(0.3, 0.15, () => rr(1.9, -0.22, 2.95, 0.22, 0.15)); // under the nose
+    for (const [x, z, w] of [[1.7, 0.75, 0.28], [1.7, -0.75, 0.28], [-1.7, 0.7625, 0.375], [-1.7, -0.7625, 0.375]]) {
+      soft(0.8, 0.16, () => rr(x - 0.46, z - w / 2 - 0.05, x + 0.46, z + w / 2 + 0.05, 0.14)); // the tyres sit in their own dark patch
+      soft(0.9, 0.05, () => rr(x - 0.16, z - w / 2, x + 0.16, z + w / 2, 0.05)); // and the contact patch itself
+    }
+  }, { clamp: true });
   tx.leaf = pbrSet(128, (u, v) => tileFbm(u * 24, v * 24, 24, 3), (h) => [40 + h * 50, 70 + h * 70, 28 + h * 30], null, { normalStrength: 9 });
   // broadleaf foliage: clusters of individual leaves, lit from above (lighter tops, darker undersides), see-through between
   tx.foliage = canvasTex(512, 512, (g, w, h) => {

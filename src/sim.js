@@ -699,7 +699,13 @@ class Car {
     else Fdrive = limiter ? 0 : (thr * Pice + Pers) / Math.max(vxa, 9);
     // engine braking + coast harvest
     let harvest = 0;
-    if (thr < 0.05 && !this.reverse && vxa > 5) { Fdrive -= 1400 + mode.harvestCoast / Math.max(vxa, 10); harvest += mode.harvestCoast; }
+    if (thr < 0.05 && !this.reverse && vxa > 5) {
+      const Fc0 = 1400 + mode.harvestCoast / Math.max(vxa, 10); let Fc = Fc0;
+      // stability control: lifting mid-corner, the engine braking and the recovery back off to what the rear tyres can
+      // spare from cornering (a trigger let go at the apex would otherwise slow the rear wheels enough to slide them)
+      if (stab && brk < 0.05) { const latUse = Math.min(Math.abs(this.FyRprev || 0), capR * 0.98); Fc = Math.min(Fc, Math.sqrt(capR * capR - latUse * latUse) * (stab === 2 ? 0.3 : 0.5)); }
+      Fdrive -= Fc; harvest += mode.harvestCoast * (Fc / Fc0);
+    }
 
     // --- brakes
     const sgn = this.vx >= 0 ? 1 : -1;

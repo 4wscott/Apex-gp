@@ -131,6 +131,7 @@ const App = {
       // the AO pass draws the scene again for its depth and normals: leave out what it can't visibly shade (the crowd)
       const ov = ao.overrideVisibility.bind(ao); ao.overrideVisibility = () => { ov(); ao.scene.traverse((o) => { if (o.userData.noAO && o.visible) { ao._visibilityCache.set(o, true); o.visible = false; } }); };
     }
+    if (GFX.mats && GFX.mats.blob) GFX.mats.blob.opacity = this.ao ? 0.65 : 1; // the cars' ground shadows: lighter where the contact-shadow pass darkens under them too
     // bloom works out its glow (from the brightest parts, at half size and below) but doesn't add it onto the picture: the
     // finish pass below adds it while it reads the picture anyway (one full-screen read and write fewer; the separate
     // invalid-pixel guard pass is gone too). Its bright-pass
@@ -1485,7 +1486,7 @@ class Skids {
     else if (!prev) this.last.set(c, pts);
   }
 }
-// ---- particles: sparks from the skid blocks, tyre smoke, dust --------------
+// ---- particles: sparks from the skid blocks, dust, rain spray, smoke from a failing power unit --------------
 class Particles {
   constructor(scene) {
     this.scene = scene;
@@ -1530,11 +1531,7 @@ class Particles {
       }
       n -= 1;
     }
-    const sliding = (c.lockF || c.lockR || c.spin || Math.abs(c.slipR) > 0.16) && c.speed > 4;
-    if (sliding && (c.surface === 'tarmac' || c.surface === 'kerb') && Math.random() < dt * 40) {
-      const off = c.lockF ? 1.8 : -1.8;
-      for (const s of [0.8, -0.8]) sp.spawn('smoke', c.x + ch * off - sh * s, 0.35, -(c.y + sh * off + ch * s), wx * 0.2, 0.6, -wy * 0.2);
-    }
+    // (no tyre smoke from slides, lock-ups or wheelspin: it was more distracting than useful)
     if ((c.surface === 'gravel' || c.surface === 'grass') && c.speed > 5 && Math.random() < dt * 30)
       sp.spawn('dust', c.x - ch * 1.8, 0.4, -(c.y - sh * 1.8), wx * 0.3 + (Math.random() - 0.5) * 3, 1.2, -wy * 0.3);
   }
