@@ -29,6 +29,62 @@ function canvasTex(w, h, draw, opts = {}) {
   if (opts.noFlip) t.flipY = false;
   return t;
 }
+// see-through cut-out pictures (grass blades, leaves, needles, fronds). A canvas stores black in every clear pixel, so
+// the smaller copies the GPU makes for distant use averaged toward black and lost their solid pixels: a tuft or a tree
+// turned into a dark, thinning smudge. The copies are made here instead: colour averaged over the solid pixels only
+// (clear pixels take the colour next to them), and each copy's alpha scaled so the same share stays solid at the
+// cut-out level. Same size and the same cost to draw as before
+function cutoutTex(t, cut) {
+  const c = t.image, w = c.width, h = c.height, src = c.getContext('2d').getImageData(0, 0, w, h).data;
+  let W = w, H = h, A = new Float32Array(W * H), C = new Float32Array(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { // bottom row first (a canvas texture is flipped on upload, data is not)
+    const i = y * W + x, s4 = ((H - 1 - y) * W + x) * 4; A[i] = src[s4 + 3] / 255;
+    for (let k = 0; k < 3; k++) C[i * 3 + k] = src[s4 + k] / 255;
+  }
+  // clear pixels: spread the colour of their solid neighbours outward a few pixels, then the overall mean
+  let filled = new Uint8Array(W * H), mean = [0, 0, 0], mw = 0;
+  for (let i = 0; i < W * H; i++) if (A[i] > 0.02) { filled[i] = 1; for (let k = 0; k < 3; k++) mean[k] += C[i * 3 + k] * A[i]; mw += A[i]; }
+  mean = mean.map((v) => (mw ? v / mw : 0.4));
+  for (let pass = 0; pass < 6; pass++) {
+    const next = filled.slice();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x; if (filled[i]) continue;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = (x + dx + W) % W, yy = (y + dy + H) % H, j = yy * W + xx; if (filled[j]) { r += C[j * 3]; g += C[j * 3 + 1]; b += C[j * 3 + 2]; n++; } }
+      if (n) { C[i * 3] = r / n; C[i * 3 + 1] = g / n; C[i * 3 + 2] = b / n; next[i] = 1; }
+    }
+    filled = next;
+  }
+  for (let i = 0; i < W * H; i++) if (!filled[i]) for (let k = 0; k < 3; k++) C[i * 3 + k] = mean[k];
+  const share = (a) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] > cut) n++; return n / a.length; };
+  const want = share(A), mips = [];
+  const pack = () => { const d = new Uint8Array(W * H * 4); for (let i = 0; i < W * H; i++) { for (let k = 0; k < 3; k++) d[i * 4 + k] = Math.round(Math.min(1, C[i * 3 + k]) * 255); d[i * 4 + 3] = Math.round(Math.min(1, A[i]) * 255); } mips.push({ data: d, width: W, height: H }); };
+  pack();
+  while (W > 1 || H > 1) {
+    const w2 = Math.max(1, W >> 1), h2 = Math.max(1, H >> 1), A2 = new Float32Array(w2 * h2), C2 = new Float32Array(w2 * h2 * 3);
+    for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) {
+      let a = 0, n = 0, r = 0, g = 0, b = 0, pr = 0, pg = 0, pb = 0;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const xx = Math.min(W - 1, x * 2 + dx), yy = Math.min(H - 1, y * 2 + dy), j = yy * W + xx, aj = A[j];
+        a += aj; n++; r += C[j * 3] * aj; g += C[j * 3 + 1] * aj; b += C[j * 3 + 2] * aj; pr += C[j * 3]; pg += C[j * 3 + 1]; pb += C[j * 3 + 2];
+      }
+      const i = y * w2 + x; A2[i] = a / n;
+      if (a > 1e-4) { C2[i * 3] = r / a; C2[i * 3 + 1] = g / a; C2[i * 3 + 2] = b / a; } else { C2[i * 3] = pr / n; C2[i * 3 + 1] = pg / n; C2[i * 3 + 2] = pb / n; }
+    }
+    // keep the solid share: the alpha that is the (1 - want) quantile is lifted to the cut-out level
+    if (want > 0 && w2 * h2 > 4) {
+      const sorted = Float32Array.from(A2).sort(), q = sorted[Math.min(sorted.length - 1, Math.floor((1 - want) * sorted.length))];
+      const k = q > 1e-3 ? Math.min(4, Math.max(1, (cut + 0.01) / q)) : 1;
+      for (let i = 0; i < A2.length; i++) A2[i] = Math.min(1, A2[i] * k);
+    }
+    W = w2; H = h2; A = A2; C = C2; pack();
+  }
+  const d = new THREE.DataTexture(mips[0].data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+  d.mipmaps = mips; d.generateMipmaps = false; d.minFilter = THREE.LinearMipmapLinearFilter; d.magFilter = THREE.LinearFilter;
+  d.wrapS = t.wrapS; d.wrapT = t.wrapT; d.colorSpace = t.colorSpace; d.anisotropy = t.anisotropy; d.needsUpdate = true;
+  t.dispose();
+  return d;
+}
 function makeNoise(seed) {
   const rng = mulberry32(seed), P = new Float32Array(256 * 256);
   for (let i = 0; i < P.length; i++) P[i] = rng();
@@ -453,6 +509,7 @@ function makeTextures() {
   });
   tx.marshal = canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#f2f2ee'; g.fillRect(0, 0, w, h); g.fillStyle = '#ff6a00'; g.fillRect(0, h * 0.18, w, h * 0.14); g.fillStyle = '#2a3440'; g.fillRect(w * 0.2, h * 0.42, w * 0.6, h * 0.28); });
   tx.bark = canvasTex(64, 128, (g, w, h) => { noiseFill(g, w, h, '#4e3b2a', 0.3, 2500, rng, 1); for (let x = 0; x < w; x += 6) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x + rng() * 3, 0, 1, h); } });
+  for (const [k, cut] of [['grassBlades', 0.3], ['foliage', 0.32], ['needles', 0.32], ['frond', 0.4]]) tx[k] = cutoutTex(tx[k], cut);
   applyPhotoTextures(tx);
   return tx;
 }
@@ -1241,7 +1298,7 @@ function buildWorld(T, themeKey, quality) {
       const cnt = Math.round(nTrees / kinds.length), cntFar = Math.round(nFar / kinds.length);
       const A = treeAssets(kind);
       const crown = new THREE.InstancedMesh(A.crown, A.mat, cnt), trunk = new THREE.InstancedMesh(A.trunk, A.barkMat || barkMat, cnt);
-      const base = new THREE.Color(kind === 'pine' ? '#7f9a84' : kind === 'palm' ? '#e2ecc0' : '#c4d6a0'), tmp = new THREE.Color();
+      const base = new THREE.Color(kind === 'pine' ? '#97b19a' : kind === 'palm' ? '#e2ecc0' : '#c4d6a0'), tmp = new THREE.Color(); // pines: dark green, not black
       let k = 0, kf = 0;
       placeAround(cnt + cntFar, 6, kind === 'pine' ? 300 : 360, (x, y) => {
         // woods grow in patches; a few trees stand alone
@@ -1264,7 +1321,7 @@ function buildWorld(T, themeKey, quality) {
   const nGrass = desert || street ? 0 : [0, 7000, 18000, 32000][quality];
   if (nGrass > 0) {
     const tuft = new THREE.InstancedMesh(GFX.grassTuft, GFX.grassMat, nGrass);
-    const gc = new THREE.Color(th.ground).lerp(new THREE.Color('#ffffff'), 0.45).multiplyScalar(1.25), tmp = new THREE.Color();
+    const gc = new THREE.Color(th.ground).lerp(new THREE.Color('#ffffff'), 0.36).multiplyScalar(1.12), tmp = new THREE.Color(); // (lit on both sides now, so no longer pushed bright to make up for the dark backs)
     let k = 0;
     for (let a = 0; a < nGrass * 3 && k < nGrass; a++) {
       const i = (rng() * n) | 0, side = rng() < 0.5 ? 1 : -1, wall = (side > 0 ? T.wallL : T.wallR)[i];
@@ -1647,7 +1704,7 @@ function treeAssets(kind) {
     }
   }
   const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: kind === 'palm' ? 0.4 : 0.32, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95, envMapIntensity: 0.3 }); // leaves reflect little sky (no blue sheen on the tops)
-  windify(mat, kind === 'pine' ? 0.05 : kind === 'palm' ? 0.05 : 0.09, 3, { translucent: kind === 'pine' ? 0.25 : 0.55, lean: kind === 'palm' });
+  windify(mat, kind === 'pine' ? 0.05 : kind === 'palm' ? 0.05 : 0.09, 3, { translucent: kind === 'pine' ? 0.25 : 0.55, lean: kind === 'palm', noFlip: true });
   const barkMat = trunkTex ? new THREE.MeshStandardMaterial({ map: trunkTex, roughness: 1 }) : null;
   if (barkMat) windify(barkMat, 0, 3, { lean: true });
   GFX.trees = GFX.trees || {};
@@ -1723,13 +1780,17 @@ function windify(mat, amp, y0, o = {}) {
       transformed.z += cos(ph * 0.8) * ${(amp * 0.6).toFixed(3)} * hgt;
       ${o.lean ? `{ float hl = fract(sin(dot(ip.xz, vec2(12.9898, 78.233))) * 43758.5453), la = hl * 6.2832, k = (hl - 0.3) * 0.016 * position.y * position.y;
         transformed.xz += vec2(cos(la), sin(la)) * k; }` : ''}`);
+    // see-through cards (grass blades, leaves) carry made-up normals (straight up, or out from the crown): the back of a
+    // card must keep them. Flipped as three does for two-sided faces, every card seen from behind was lit from below and
+    // drew nearly black (the dark blocks in the grass, the black pines)
+    if (o.noFlip) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;'));
     if (o.translucent) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
         { float through = max(0.0, -dot(normal, directionalLights[0].direction));
           reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * through * ${o.translucent.toFixed(2)} * vec3(0.95, 1.05, 0.7); }
       #endif`);
   };
-  mat.customProgramCacheKey = () => 'wind' + amp + y0 + (o.translucent || 0) + (o.lean ? 1 : 0);
+  mat.customProgramCacheKey = () => 'wind' + amp + y0 + (o.translucent || 0) + (o.lean ? 1 : 0) + (o.noFlip ? 'n' : '');
 }
 function flagMaterial(team) {
   const tex = canvasTex(128, 80, (g, w, h) => { g.fillStyle = team.c1; g.fillRect(0, 0, w, h); g.fillStyle = team.c2; g.fillRect(0, h * 0.62, w, h * 0.2); g.fillStyle = '#fff'; g.font = '800 22px "Saira Condensed", Arial'; g.textAlign = 'center'; g.fillText(team.name.split(' ')[0].toUpperCase(), w / 2, h * 0.45); });

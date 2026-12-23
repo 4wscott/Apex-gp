@@ -66,7 +66,7 @@ const App = {
     GFX.grassTuft = mergeGeos([0, 1, 2].map((k) => new THREE.PlaneGeometry(0.75, 0.34).translate(0, 0.17, 0).rotateY((k * Math.PI) / 3)));
     { const nn = GFX.grassTuft.attributes.normal; for (let i = 0; i < nn.count; i++) nn.setXYZ(i, 0, 1, 0); }
     GFX.grassMat = new THREE.MeshStandardMaterial({ map: GFX.tex.grassBlades, alphaTest: 0.3, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1 });
-    windify(GFX.grassMat, 0.25, 0.05);
+    windify(GFX.grassMat, 0.25, 0.05, { noFlip: true });
     // tufts thin out with distance (fewer blades survive the cut-out), so the edge of the grass never pops
     { const ob = GFX.grassMat.onBeforeCompile; GFX.grassMat.onBeforeCompile = (sh, r) => { ob(sh, r);
       sh.vertexShader = 'varying float vGd;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vGd = -mvPosition.z;');
@@ -443,7 +443,7 @@ const App = {
       : (tod === 'day' && base.time === 'night') || base.time === 'overcast' ? { ...base, sky: THEMES.parkland.sky, sunColor: THEMES.parkland.sunColor, time: 'day' } : base;
     THEMES[theme] = th; try {
     const night = th.time === 'night';
-    const hdriName = night ? 'night' : { parkland: 'sky', airfield: 'sky', forest: 'forest', street: 'city', tropical: 'sky', island: 'bridge', desert: 'sky', prairie: 'dawn' }[theme];
+    const hdriName = night ? 'night' : { parkland: 'sky', airfield: 'sky', forest: 'forest', street: 'city', tropical: 'sky', island: 'bridge', desert: 'sky', prairie: 'sky' }[theme]; // (prairie had the dawn sky light: purple tarmac under a midday sky)
     if (!this.hdriCache[hdriName]) {
       const h = loadHDRI(hdriName), pm = new THREE.PMREMGenerator(this.renderer);
       this.hdriCache[hdriName] = { env: pm.fromEquirectangular(h.tex).texture, sunDir: h.sunDir }; h.tex.dispose(); pm.dispose();
