@@ -7,7 +7,7 @@ for(const [name,vp,touch] of [['pc',{width:1280,height:720},false],['iphone',{wi
 const ctx=await br.newContext({viewport:vp,hasTouch:touch,isMobile:touch});const page=await ctx.newPage();const errs=[];page.on('pageerror',e=>errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP0+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('**/iframe_api',r=>r.fulfill({body:'',contentType:'text/javascript'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({quality:0,v:6,mode:'race',track:'silver',camera:'chase',laps:2,opponents:5}))});
+await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:0,v:6,mode:'race',track:'silver',camera:'chase',laps:2,opponents:5}))});
 await page.goto('http://local/');await page.waitForTimeout(6000);
 const ev=(f,a)=>page.evaluate(f,a);
 await ev(()=>document.querySelector('#start').click());await page.waitForTimeout(6000);

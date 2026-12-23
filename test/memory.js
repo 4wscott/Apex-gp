@@ -10,7 +10,7 @@ const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
     await ctx.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
     await ctx.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
     await ctx.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-    await page.addInitScript(() => { if (!localStorage.getItem('apexgp.settings')) localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 2, v: 7, mode: 'practice', track: 'silver', camera: 'chase', traffic: 21 })); });
+    await page.addInitScript(() => { if (!localStorage.getItem('apexgp.settings')) localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 2, v: 7, mode: 'practice', track: 'silver', camera: 'chase', traffic: 21 })); });
     await page.goto('http://local/'); await page.waitForTimeout(6000);
     const ev = (f, a) => page.evaluate(f, a);
     await ev(() => { SIM.settings.quality = 0; document.querySelector('#start').click(); }); await page.waitForTimeout(8000);

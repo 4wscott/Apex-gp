@@ -11,7 +11,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' 
   await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await page.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 1, v: 10, mode: 'practice', track: 'silver', camera: 'chase', radio: 'off', damage: 'real', mouseSteer: 'off' })); });
+  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 1, v: 10, mode: 'practice', track: 'silver', camera: 'chase', radio: 'off', damage: 'real', mouseSteer: 'off' })); });
   await page.goto('http://local/'); await page.waitForTimeout(5000);
   await page.evaluate(() => document.querySelector('#start').click()); await page.waitForFunction(() => App.session && App.session.race, null, { timeout: 120000 }); await page.waitForTimeout(2500);
   // aim the car at the left wall at 120 km/h, a little off head-on, and step the race in real frames

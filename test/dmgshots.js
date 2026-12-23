@@ -10,7 +10,7 @@ const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{d
   await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await page.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 1, mirrors: false, v: 9, mode: 'practice', track: 'silver', camera: 'chase', radio: 'off' })); });
+  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 1, mirrors: false, v: 9, mode: 'practice', track: 'silver', camera: 'chase', radio: 'off' })); });
   await page.goto('http://local/'); await page.waitForTimeout(6000);
   await page.evaluate(() => document.querySelector('#start').click()); await page.waitForTimeout(9000);
   await page.evaluate(() => { const r = App.session.race, P = r.player; P.place(200, 0, 0); P._px = undefined; const D = P.dmg; D.fwR = 0.15; D.fwL = 0.5; D.rw = 0.2; D.sus[0] = 0.45; D.pu = 0.35; P.puncture(3); D.tyre[3] = 0.05;

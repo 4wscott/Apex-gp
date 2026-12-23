@@ -6,7 +6,7 @@ const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{dis
 const page=await br.newPage({viewport:{width:1280,height:720}});const errs=[];page.on('pageerror',e=>errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP0+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('**/iframe_api',r=>r.fulfill({body:'',contentType:'text/javascript'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({quality:0,v:7,mode:'practice',track:'silver',camera:'chase'}));
+await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:0,v:7,mode:'practice',track:'silver',camera:'chase'}));
   // fake gamepads: tests set window.__pad
   const mk=(id)=>({id,index:0,mapping:'standard',connected:true,axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0})),vibrationActuator:{playEffect:(t,o)=>{(window.__rumbles=window.__rumbles||[]).push(o);return Promise.resolve();}}});
   window.__mk=mk;window.__pad=null;navigator.getGamepads=()=>[window.__pad];});

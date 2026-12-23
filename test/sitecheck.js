@@ -11,7 +11,7 @@ const SP0 = require('./env.js').DIR;
   await ctx.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**', (r) => { const u = new URL(r.request().url()); r.fulfill({ body: fs.readFileSync(SP0 + 't160/package/' + u.pathname.replace('/npm/three@0.160.0/', ''), 'utf8'), contentType: 'application/javascript' }); });
   await ctx.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await ctx.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
-  await page.addInitScript(() => { if (!localStorage.getItem('apexgp.settings')) localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 0, v: 8, mode: 'practice', track: 'silver', camera: 'chase' })); });
+  await page.addInitScript(() => { if (!localStorage.getItem('apexgp.settings')) localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 0, v: 8, mode: 'practice', track: 'silver', camera: 'chase' })); });
   await page.goto('http://localhost:8766/', { timeout: 120000 }); await page.waitForTimeout(12000);
   const st = () => page.evaluate(() => ({ models: !!(GFX.models && GFX.models.car && GFX.models.driver && GFX.models.crew && GFX.models.helmet), hdri: Object.keys(HDRI_BUF).length, envOk: !!App.scene.environment, asphaltPhoto: GFX.tex.asphalt.image && (GFX.tex.asphalt.image.src || '').slice(-24), engineLoops: !!(App.audio && (App.audio.loops || []).length) }));
   console.log('online first visit', JSON.stringify(await st()), '| files from a/:', aFiles.length);

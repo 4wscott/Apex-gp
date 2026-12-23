@@ -164,9 +164,10 @@ const App = {
           vec2 uv = vUv + hm * vec2(sin(vUv.y * 420.0 + heatT * 31.0), cos(vUv.x * 380.0 + heatT * 23.0)) * vec2(0.0016, 0.0011);
           vec3 c = texture2D(tDiffuse, uv).rgb;
           float blur = speed * smoothstep(0.04, 0.3, r2);
-          if (blur > 0.001) { vec3 acc = c; for (int i = 1; i <= 6; i++) acc += texture2D(tDiffuse, vUv - d * blur * 0.012 * float(i)).rgb; c = acc / 7.; }
-          float ca = 0.0007 * r2 * 4. * speed; /* lens fringe: a third of what it was, and only at speed (none when stopped) */
-          c.r = mix(c.r, texture2D(tDiffuse, vUv + d * ca).r, 0.6); c.b = mix(c.b, texture2D(tDiffuse, vUv - d * ca).b, 0.6);
+          // speed blur toward the edges: the taps start at a different point for each pixel, so the streak is a smooth
+          // smear instead of six stepped copies (no separate colour fringe: sharp red and blue over a blurred green read as
+          // purple and green ghosts round trees and boards)
+          if (blur > 0.001) { float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); vec3 acc = c; for (int i = 1; i <= 6; i++) acc += texture2D(tDiffuse, vUv - d * blur * 0.009 * (float(i) - j)).rgb; c = acc / 7.; }
           vec3 nb = (texture2D(tDiffuse, vUv + vec2(texel.x, 0.)).rgb + texture2D(tDiffuse, vUv - vec2(texel.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(0., texel.y)).rgb + texture2D(tDiffuse, vUv - vec2(0., texel.y)).rgb) * 0.25;
           c += (c - nb) * 0.35 * (1. - blur);
           c = clamp(c, 0., 1.); // (contrast, vibrance and the warm/cool split are in the tone curve now, for every quality level)
@@ -582,6 +583,7 @@ const App = {
         this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m);
       });
       PitCrew.reset(this.worldRoot);
+      if (race.mode === 'race' || race.mode === 'practice') PitCrew.prewarm(race.player.team, this.renderer, this.camera, this.scene);
       this.gridMark(race.phase === 'formation');
       this.setupCockpit(race.player);
       this.setupRealism(race.player);
@@ -1218,7 +1220,7 @@ const App = {
       if (dx * dx + dy * dy < 160 * 160) { this.particles.emitFor(c, dt); if (this.skids && !Replay.on) this.skids.update(c); }
     }
     this.particles.update(dt); this.partsUpdate(dt);
-    PitCrew.update(dt, race, this.audio, this.camera.position);
+    PitCrew.update(dt, race, this.audio, this.camera.position, this.camera);
     this.weatherVisuals(dt, race);
     Crowd.update(dt, race, P);
     // camera

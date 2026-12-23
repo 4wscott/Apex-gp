@@ -11,7 +11,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' 
   await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await page.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 0, mirrors: false, v: 9, mode: 'practice', track: 'silver', camera: 'chase', radio: 'off' })); });
+  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 0, mirrors: false, v: 9, mode: 'practice', track: 'silver', camera: 'chase', radio: 'off' })); });
   await page.goto('http://local/'); await page.waitForTimeout(5000);
   const ev = (f, a) => page.evaluate(f, a);
   const frames = (n) => page.evaluate((n) => new Promise((res) => { let k = 0; const f = () => (++k >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);

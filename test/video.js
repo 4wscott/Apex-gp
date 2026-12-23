@@ -13,7 +13,7 @@ const html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewpor
  await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
  await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));
  await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
- const settings=phone?{quality:0,mirrors:false,v:2,camera:'chase',mode:'race',track:'parco',team:'taurus',driver:'VLE',opponents:11}
+ const settings=phone?{formation:'off',quality:0,mirrors:false,v:2,camera:'chase',mode:'race',track:'parco',team:'taurus',driver:'VLE',opponents:11}
    :{quality:1,mirrors:true,v:2,camera:'chase',mode:'race',track:'parco',team:'taurus',driver:'VLE',opponents:21,laps:5};
  await page.addInitScript((st)=>{try{localStorage.clear();localStorage.setItem('apexgp.settings',JSON.stringify(st))}catch(e){}
    window.__vt=0;performance.now=()=>window.__vt;window.__rafs=[];window.requestAnimationFrame=(cb)=>{window.__rafs.push(cb);return 1;};},settings);

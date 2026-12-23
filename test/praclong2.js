@@ -5,7 +5,7 @@ const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{dis
 const page=await br.newPage({viewport:{width:640,height:360}});const errs=[];page.on('pageerror',e=>errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP0+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('**/iframe_api',r=>r.fulfill({body:'',contentType:'text/javascript'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({quality:0,v:7,mode:'practice',track:'riviera',camera:'chase',laps:3,traffic:3}))});
+await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:0,v:7,mode:'practice',track:'riviera',camera:'chase',laps:3,traffic:3}))});
 await page.goto('http://local/');await page.waitForTimeout(6000);
 await page.evaluate(()=>document.querySelector('#start').click());await page.waitForTimeout(7000);
 for(let k=0;k<4;k++){const r=await page.evaluate(()=>{const S=App.session,r=S.race,P=r.player;const ai=new SIM.AIDriver(P,0.97,3);let n=0;const target=P.lap+3;while(P.lap<target&&n<360*400){r.step(1/360,ai.control(1/360,r.cars,r));if(n%18===0)Replay.sample(r);n++;}App.handleEvents(r);App.frame(performance.now()+16);Hud.t=1;Hud.update(0.1,S,{});

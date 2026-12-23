@@ -6,7 +6,7 @@ const tag=process.argv[2]||'a';
 const errs=[];page.on('pageerror',e=>errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript(()=>{try{localStorage.setItem('apexgp.settings','{"quality":1,"mirrors":false,"v":2,"team":"taurus"}')}catch(e){}});
+await page.addInitScript(()=>{try{localStorage.setItem('apexgp.settings','{"formation":"off","quality":1,"mirrors":false,"v":2,"team":"taurus"}')}catch(e){}});
 await page.goto('http://local/');await page.waitForTimeout(5000);
 const views={wheel:[1.7,0.45,-1.6,1.7,0.35,-0.6],halo:[1.3,1.35,-1.1,-0.1,0.85,0],helmet:[0.6,1.05,-0.7,-0.08,0.88,0],floor:[0.2,0.25,-2.2,-0.4,0.1,-0.7]};
 await page.evaluate(()=>{document.querySelector('#menu').hidden=true;});

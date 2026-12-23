@@ -14,7 +14,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' 
   await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await page.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 0, mirrors: false, v: 8, mode: 'career' })); });
+  await page.addInitScript(() => { localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 0, mirrors: false, v: 8, mode: 'career' })); });
   await page.goto('http://local/'); await page.waitForTimeout(5000);
   const ev = (f, a) => page.evaluate(f, a);
   await ev(() => { Career.retire(); Career.newCareer({ name: 'Test Driver', num: 42, team: 'rossa', replaces: 'COR', laps: 5 }); });

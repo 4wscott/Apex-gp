@@ -10,7 +10,7 @@ const steps=JSON.parse(process.argv[2]||'[]');
  await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());const f=SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/','');r.fulfill({body:fs.readFileSync(f,'utf8'),contentType:'application/javascript'});});
  await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));
  await page.route('http://local/',r=>r.fulfill({body:page_html,contentType:'text/html'}));
- const pre=process.env.PRE||'{"quality":1,"mirrors":false}';await page.addInitScript(p=>{try{localStorage.setItem('apexgp.settings',p)}catch(e){}},pre);
+ const pre=process.env.PRE||'{"formation":"off","quality":1,"mirrors":false}';await page.addInitScript(p=>{try{localStorage.setItem('apexgp.settings',p)}catch(e){}},pre);
  await page.goto('http://local/');
  await page.waitForTimeout(1500);
  for(const s of steps){

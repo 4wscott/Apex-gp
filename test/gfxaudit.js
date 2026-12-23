@@ -11,7 +11,7 @@ const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{d
     await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
     await page.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
     await page.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-    await page.addInitScript((q) => { localStorage.setItem('apexgp.settings', JSON.stringify({ quality: q, v: 10, mode: 'race', track: 'silver', camera: 'chase', laps: 3, opponents: 21, radio: 'off', mirrors: q >= 2 })); }, q);
+    await page.addInitScript((q) => { localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: q, v: 10, mode: 'race', track: 'silver', camera: 'chase', laps: 3, opponents: 21, radio: 'off', mirrors: q >= 2 })); }, q);
     await page.goto('http://local/'); await page.waitForTimeout(5000);
     await page.evaluate(() => document.querySelector('#start').click());
     await page.waitForFunction(() => App.session && App.session.race, null, { timeout: 180000 }); await page.waitForTimeout(3000);

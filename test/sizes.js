@@ -9,7 +9,7 @@ const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
   await ctx.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await ctx.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await ctx.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript((t) => { localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 2, v: 8, mode: 'race', track: t, camera: 'chase', opponents: 21, laps: 3 })); }, process.argv[2] || 'silver');
+  await page.addInitScript((t) => { localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 2, v: 8, mode: 'race', track: t, camera: 'chase', opponents: 21, laps: 3 })); }, process.argv[2] || 'silver');
   await page.goto('http://local/'); await page.waitForTimeout(7000);
   await page.evaluate(() => document.querySelector('#start').click()); await page.waitForTimeout(15000);
   const r = await page.evaluate(() => {

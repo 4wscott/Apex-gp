@@ -7,7 +7,7 @@ for(const [label,perm] of [['iPhone, allowed','granted'],['iPhone, denied','deni
 const ctx=await br.newContext({viewport:{width:844,height:390},hasTouch:true,isMobile:true});const page=await ctx.newPage();const errs=[];page.on('pageerror',e=>errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP0+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('**/iframe_api',r=>r.fulfill({body:'',contentType:'text/javascript'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript((perm)=>{localStorage.setItem('apexgp.settings',JSON.stringify({quality:0,v:7,mode:'practice',track:'silver',camera:'chase'}));
+await page.addInitScript((perm)=>{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:0,v:7,mode:'practice',track:'silver',camera:'chase'}));
   // iOS-style permission prompt, and a landscape screen (angle 90)
   window.DeviceMotionEvent=window.DeviceMotionEvent||function(){};DeviceMotionEvent.requestPermission=()=>{window.__asked=(window.__asked||0)+1;return Promise.resolve(perm);};
   try{Object.defineProperty(screen,'orientation',{value:{angle:90,type:'landscape-primary',addEventListener(){} },configurable:true});}catch(e){}

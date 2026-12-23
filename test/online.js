@@ -5,7 +5,7 @@ const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{dis
 async function player(_,name,team){const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-features=WebRtcHideLocalIpsWithMdns']});const ctx=await br.newContext({viewport:{width:640,height:360}});const page=await ctx.newPage();page.errs=[];page.on('pageerror',e=>page.errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript((t)=>{try{localStorage.setItem('apexgp.settings',JSON.stringify({quality:0,mirrors:false,v:2,camera:'chase',team:t,mode:'online',laps:2}))}catch(e){}},team);
+await page.addInitScript((t)=>{try{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:0,mirrors:false,v:2,camera:'chase',team:t,mode:'online',laps:2}))}catch(e){}},team);
 await page.goto('http://local/');await page.waitForTimeout(7000);await page.evaluate((n)=>{document.querySelector('#on-name').value=n;},name);return page;}
 (async()=>{const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-features=WebRtcHideLocalIpsWithMdns']});
 const A=await player(br,'Scott','taurus'), B=await player(br,'Friend','rossa');

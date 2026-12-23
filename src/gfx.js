@@ -2786,11 +2786,13 @@ function tyreMaterial(map) {
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `
       vec4 wpT = modelMatrix * vec4(transformed, 1.0);
-      float pen = 0.006 - wpT.y;
+      // the road under this wheel is its centre less the loaded radius (not y = 0: on a circuit that dips below zero,
+      // the whole tyre used to be squashed flat onto y = 0 and smeared along the axle, drawn as long dark lines in the sky)
+      float gnd = modelMatrix[3].y - 0.346 + 0.006, pen = gnd - wpT.y;
       if (pen > 0.0) {
         vec3 axle = normalize(modelMatrix[2].xyz);
         float sideSign = sign(dot(wpT.xyz - modelMatrix[3].xyz, axle));
-        wpT.y = 0.006; wpT.xyz += axle * sideSign * pen * 0.9;
+        wpT.y = gnd; wpT.xyz += axle * sideSign * pen * 0.9;
       }
       vec4 mvPosition = viewMatrix * wpT;
       gl_Position = projectionMatrix * mvPosition;`);

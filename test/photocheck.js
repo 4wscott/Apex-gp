@@ -7,7 +7,7 @@ for (const [team,drv] of [['rossa',null]]) {
 const page=await br.newPage({viewport:{width:960,height:540}});page.on('pageerror',e=>errs.push(e.message));
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript((t)=>{try{localStorage.setItem('apexgp.settings',JSON.stringify({quality:1,mirrors:false,v:2,team:t}))}catch(e){}},team);
+await page.addInitScript((t)=>{try{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:1,mirrors:false,v:2,team:t}))}catch(e){}},team);
 await page.goto('http://local/');await page.waitForTimeout(5000);
 await page.evaluate(()=>{document.querySelector('#menu').hidden=true;window.DEBUG_CAM=[6,1.2,-5,14,0,6];});await page.waitForTimeout(4000);await page.screenshot({path:SP+'lu-'+team+'.png',timeout:120000});
 console.log(await page.evaluate(()=>Object.fromEntries(['asphalt','grass','gravel','concrete','runoff'].map(k=>[k,GFX.tex[k].image.constructor.name+' '+GFX.tex[k].image.width])))); await page.screenshot({path:SP+'lu-road.png',timeout:120000});

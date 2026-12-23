@@ -6,7 +6,7 @@ const html='<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{dis
 const errs=[];page.on('pageerror',e=>errs.push(e.message));page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')errs.push(m.text().slice(0,200));});
 await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**',r=>{const u=new URL(r.request().url());r.fulfill({body:fs.readFileSync(SP+'t160/package/'+u.pathname.replace('/npm/three@0.160.0/',''),'utf8'),contentType:'application/javascript'});});
 await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({body:'',contentType:'text/css'}));await page.route('http://local/',r=>r.fulfill({body:html,contentType:'text/html'}));
-await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({quality:0,v:2,opponents:3,laps:3}))});
+await page.addInitScript(()=>{localStorage.setItem('apexgp.settings',JSON.stringify({formation:'off',quality:0,v:2,opponents:3,laps:3}))});
 await page.goto('http://local/');await page.waitForTimeout(6000);
 await page.mouse.click(5,5);await page.click('#start',{noWaitAfter:true}).catch(()=>{});await page.waitForTimeout(6000);
 await page.evaluate(()=>{const a=App.audio;const an=a.ctx.createAnalyser();an.fftSize=2048;a.master.connect(an);window.__an=an;App.session.race.lightsT=99;});

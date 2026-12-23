@@ -11,7 +11,7 @@ const html = '<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{d
   await ctx.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await ctx.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await ctx.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript(() => { Math.random = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })(); localStorage.setItem('apexgp.settings', JSON.stringify({ quality: 1, v: 8, mode: 'practice', track: 'silver', camera: 'chase', mirrors: false, tod: 'auto' })); });
+  await page.addInitScript(() => { Math.random = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })(); localStorage.setItem('apexgp.settings', JSON.stringify({ formation: 'off', quality: 1, v: 8, mode: 'practice', track: 'silver', camera: 'chase', mirrors: false, tod: 'auto' })); });
   await page.goto('http://local/'); await page.waitForTimeout(8000);
   await page.evaluate(() => document.querySelector('#start').click()); await page.waitForTimeout(8000);
   const shot = async (name, setup) => { await page.evaluate(setup); await page.waitForTimeout(2500); await page.screenshot({ path: out + name + '.png', timeout: 180000 }); };
