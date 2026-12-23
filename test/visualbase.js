@@ -18,7 +18,7 @@ async function open(br, settings, view) {
   await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.route('**/iframe_api', (r) => r.fulfill({ body: '', contentType: 'text/javascript' }));
   await page.route('http://local/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
-  await page.addInitScript((s) => { Math.random = (() => { let x = 7; return () => ((x = (x * 16807) % 2147483647) / 2147483647); })(); localStorage.setItem('apexgp.settings', JSON.stringify(Object.assign({ v: 10, radio: 'off', mouseSteer: 'off', laps: 3 }, s))); }, settings);
+  await page.addInitScript((s) => { Math.random = (() => { let x = 7; return () => ((x = (x * 16807) % 2147483647) / 2147483647); })(); localStorage.setItem('apexgp.settings', JSON.stringify(Object.assign({ v: 10, radio: 'off', mouseSteer: 'off', laps: 3, formation: 'off' }, s))); }, settings);
   await page.goto('http://local/', { timeout: 180000 }); await page.waitForFunction(() => !!(window.App && window.Menu), null, { timeout: 180000 }); await page.waitForTimeout(3000);
   return page;
 }

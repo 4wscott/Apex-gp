@@ -244,6 +244,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 #flash { top: max(96px, calc(env(safe-area-inset-top, 0px) + 92px)) !important; bottom: auto !important; max-width: min(520px, calc(100vw - 480px)); white-space: normal; text-align: center; font-size: 13px !important; }
 #lightsbar { top: max(10px, env(safe-area-inset-top, 0px)) !important; z-index: 5; }
 body.starting #pc-btns, body.starting .t-top { visibility: hidden; } /* the button row steps aside until lights out */
+#formbar { position: absolute; left: 50%; transform: translateX(-50%); top: max(56px, calc(env(safe-area-inset-top, 0px) + 52px)); z-index: 1; display: flex; align-items: center; gap: 12px; padding: 5px 6px 5px 14px; border-radius: 20px; background: rgba(10,12,16,0.82); border: 1px solid rgba(255,210,31,0.55); font-size: 14px; white-space: nowrap; pointer-events: none; }
+#formbar b { color: #ffd21f; text-transform: uppercase; letter-spacing: 0.06em; font-size: 13px; }
+#fb-warn { color: #ff6a5a; font-weight: 700; }
+#fb-skip { pointer-events: auto; background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.35); border-radius: 14px; padding: 4px 12px; font: inherit; font-weight: 700; cursor: pointer; }
+#fb-skip:hover { border-color: #ffd21f; }
+body.is-paused #formbar { display: none; }
+body.formation [data-act="pit"] { display: none; } /* no pit stops on the formation lap */
+body.formation #banner { top: max(98px, calc(env(safe-area-inset-top, 0px) + 94px)) !important; }
+body.formation #flash { top: max(136px, calc(env(safe-area-inset-top, 0px) + 132px)) !important; }
+body.touch #formbar { top: max(46px, calc(env(safe-area-inset-top, 0px) + 42px)); font-size: 12px; gap: 8px; padding: 3px 4px 3px 10px; }
+body.touch #formbar b { font-size: 11px; }
+body.touch #fb-skip { padding: 5px 12px; min-height: 30px; }
+body.touch.formation #banner { top: max(84px, calc(env(safe-area-inset-top, 0px) + 80px)) !important; }
+body.touch.formation #flash { top: max(118px, calc(env(safe-area-inset-top, 0px) + 114px)) !important; }
 body.touch #banner { top: max(46px, calc(env(safe-area-inset-top, 0px) + 42px)) !important; font-size: 13px !important; padding: 4px 10px !important; max-width: calc(100vw - 420px) !important; }
 body.touch #flash { top: max(84px, calc(env(safe-area-inset-top, 0px) + 80px)) !important; font-size: 12px !important; max-width: calc(100vw - 420px); }
 body.touch #lightsbar { top: max(6px, env(safe-area-inset-top, 0px)) !important; padding: 6px 10px; gap: 8px; }
@@ -669,6 +683,7 @@ body.touch #h-track { display: none; }
       <path data-p="floor" d="M20 8h8l3 12 5 10v26l-5 10h-14l-5-10V30l5-10z"/><circle data-p="pu" cx="24" cy="52" r="5" stroke="#0d1015" stroke-width="1.5"/>
       <rect data-p="w2" x="1" y="54" width="11" height="18" rx="3"/><rect data-p="w3" x="36" y="54" width="11" height="18" rx="3"/>
       <rect data-p="rw" x="8" y="76" width="32" height="7" rx="2"/></svg><small>DAMAGE</small></div>
+    <div id="formbar" hidden><b>Formation lap</b><span id="fb-info"></span><span id="fb-warn" hidden></span><button type="button" id="fb-skip" title="Skip to the start (the field lines up on the grid)">Skip ▸</button></div>
     <div id="lightsbar"><span class="lamp"></span><span class="lamp"></span><span class="lamp"></span><span class="lamp"></span><span class="lamp"></span></div>
     <div id="banner" hidden></div>
     <div id="flash" hidden></div>
@@ -753,6 +768,7 @@ body.touch #h-track { display: none; }
         <div class="row"><label>Stability control</label><div class="ctl seg" data-set="stab"><button type="button" data-v="0">Off</button><button type="button" data-v="1">Light</button><button type="button" data-v="2">Strong</button></div></div>
         <div class="row"><label>Braking assist</label><div class="ctl seg" data-set="brakeAssist"><button type="button" data-v="false">Off</button><button type="button" data-v="true">On: brakes for corners</button></div></div>
         <div class="row"><label>Car damage</label><div class="ctl seg" data-set="damage"><button type="button" data-v="off">Off</button><button type="button" data-v="visual">Visual only</button><button type="button" data-v="real">Realistic</button></div></div>
+        <div class="row"><label>Formation lap</label><div class="ctl seg" data-set="formation"><button type="button" data-v="drive">Drive it</button><button type="button" data-v="auto">Auto (watch)</button><button type="button" data-v="off">Off: start on the grid</button></div></div>
         <div class="row"><label>Racing line</label><div class="ctl seg" data-set="line"><button type="button" data-v="off">Off</button><button type="button" data-v="corners">Braking zones</button><button type="button" data-v="full">Full lap</button></div></div>
         <p class="hint">Straight-mode zones are marked green on the minimap. In a race you get overtake mode for a lap when you cross the line within one second of the car ahead. Hold it to deploy full electric power at high speed.</p>
       </section>
@@ -862,7 +878,7 @@ body.touch #h-track { display: none; }
       <div id="p-laps" hidden></div>
       <div id="p-obj" hidden></div>
       <p class="hint" id="p-pad" hidden></p>
-      <div class="actions"><button type="button" class="btn primary" id="p-resume">Resume</button><button type="button" class="btn" id="p-finishq" hidden>Finish qualifying</button><button type="button" class="btn" id="p-replay">Replay</button><button type="button" class="btn" id="p-tv">Watch on TV</button><button type="button" class="btn" id="p-garage" hidden>Return to pit box</button><button type="button" class="btn" id="p-settings">Settings</button><button type="button" class="btn" id="p-restart">Restart session</button><button type="button" class="btn" id="p-quit">Quit to menu</button></div>
+      <div class="actions"><button type="button" class="btn primary" id="p-resume">Resume</button><button type="button" class="btn" id="p-finishq" hidden>Finish qualifying</button><button type="button" class="btn" id="p-replay">Replay</button><button type="button" class="btn" id="p-tv">Watch on TV</button><button type="button" class="btn" id="p-garage" hidden>Return to pit box</button><button type="button" class="btn" id="p-skipform" hidden>Skip formation lap</button><button type="button" class="btn" id="p-settings">Settings</button><button type="button" class="btn" id="p-restart">Restart session</button><button type="button" class="btn" id="p-quit">Quit to menu</button></div>
     </div>
   </div>
 

@@ -967,8 +967,11 @@ class AIDriver {
   control(dt, cars, race) {
     const c = this.car, T = c.track, n = T.n, v = Math.max(c.vx, 0);
     const inp = { steer: 0, throttle: 0, brake: 0, steerFast: true };
-    if (race && race.phase !== 'green') { inp.brake = 1; return inp; }
-    if (race && race.greenT < this.react) { inp.brake = 1; return inp; }
+    const form = !!race && race.phase === 'formation'; // the formation lap: in grid order behind the car ahead, no racing
+    if (race && race.phase !== 'green' && !form) { inp.brake = 1; return inp; }
+    if (race && !form && race.greenT < this.react) { inp.brake = 1; return inp; }
+    if (form) inp.noReverse = true; // (brakes held at a standstill would otherwise select reverse)
+    if (form && c.formIn) { inp.brake = 1; return inp; } // in its grid box: brakes on until the lights
     // ---- racecraft: who is ahead in my lane, who is alongside, who is attacking from behind ----
     const lim = T.hw - 1.3, aggr = this.aggrNow(race), L = 5.8; // L: a car's length
     // practice traffic (cars spread round the lap, on all sorts of laps and speeds): extra care, measured round the lap.
@@ -999,7 +1002,7 @@ class AIDriver {
     let want = null; // where across the track this driver wants to be (absolute), or null for the racing line
     const lapped = race && race.beingLapped(c);
     if (debris) want = debris.d - myO > 0 ? debris.d - 3 : debris.d + 3;
-    else if (blocked && !lapped) {
+    else if (blocked && !lapped && (!form || race.formMayPass(c, blocked))) {
       // attack: closing on the car ahead, go for the inside of the next corner (or the other side if there's no room) and
       // stay committed to it while the move is on
       const closing = c.vx - blocked.vx > 0.4 || gapAhead < 14 || (blocked.dmgPace || 1) < 0.97;
@@ -1017,12 +1020,13 @@ class AIDriver {
     // defend: a car close behind before a braking zone; one move to cover the inside, then hold it to the corner
     const inCorner = Math.abs(T.lineK[c.idx]) > 1 / 250;
     if (inCorner) this.defMoved = false;
-    if (!want && attacker && !lapped && aggr > 0.35 && !this.defMoved && attackGap < 16) {
+    if (!want && attacker && !lapped && !form && aggr > 0.35 && !this.defMoved && attackGap < 16) {
       const ins = this.insideAhead(30, 140);
       if (ins) { this.defMoved = true; this.defT = 2.5 + aggr * 2; this.defSide = ins; }
     }
     if (this.defT > 0) { this.defT -= dt; if (!want) want = this.defSide * lim * (0.45 + 0.35 * aggr); }
     if (lapped && !want) want = -Math.sign(T.lineO[c.idx] || 1) * lim * 0.6; // blue flag: off the racing line
+    if (form && want === null) want = race.formLat(c); // weaving, then down the middle of the grid into its box
     // alongside: never squeeze a car that is there; leave it a car's width (careful drivers a little more)
     let target = want !== null ? want : T.lineO[c.idx]; // otherwise the racing line
     let squeezed = false;
@@ -1032,7 +1036,7 @@ class AIDriver {
       if (Math.abs(bound) > lim + 0.8) squeezed = true;
     }
     this.latT = clamp(target, -lim, lim) - T.lineO[c.idx];
-    const latRate = prac && blocked && c.vx - blocked.vx > 15 && gapAhead < 90 ? 4.5 : 2.4; // coming up fast on a much slower car: move over sooner
+    const latRate = form ? 3.5 : prac && blocked && c.vx - blocked.vx > 15 && gapAhead < 90 ? 4.5 : 2.4; // coming up fast on a much slower car: move over sooner
     this.lat += clamp(this.latT - this.lat, -latRate * dt, latRate * dt);
     const absLat = clamp(T.lineO[c.idx] + this.lat, -lim, lim);
     this.lat = absLat - T.lineO[c.idx];
@@ -1096,9 +1100,14 @@ class AIDriver {
     vT *= c.dmgPace ?? 1; // and with a damaged car
     if (race && race.vsc) vT = Math.min(vT, race.vscCap(c));
     if (race && race.sc && race.scLimit) vT = Math.min(vT, race.scLimit(c));
+    if (form) vT = Math.min(vT, race.formLimit(c));
     if (lapped) vT *= 0.94; // blue flag: back off to let the leaders by
     const err = vT - v;
-    if (err > 0) { inp.throttle = clamp(0.55 + err * 0.35, 0, 1); }
+    if (form && vT < 14) { // creeping up to the grid box: gentle on the pedals, and stopped dead in it
+      inp.throttle = err > 0 ? clamp(0.08 + err * 0.1, 0, 0.6) : 0; inp.brake = err < -0.3 ? clamp(-err * 0.35, 0, 1) : 0;
+      if (vT < 0.05) { inp.throttle = 0; inp.brake = 1; }
+    }
+    else if (err > 0) { inp.throttle = clamp(0.55 + err * 0.35, 0, 1); }
     else if (err < -1.2) { inp.brake = clamp(-err * 0.22, 0, 1); }
     else inp.throttle = 0.35;
     // off-line correction: lift if sliding
@@ -1208,8 +1217,10 @@ class Race {
       const prac = this.mode === 'practice', ahead = prac && !e.player ? (T.length * (k + 1)) / (grid.length + 1) : 0;
       const back = this.mode === 'trial' || prac ? 160 - ahead : 12 + k * 8;
       const i0 = Math.round((((T.length - back) % T.length) + T.length) % T.length / T.ds) % T.n;
-      car.place(i0, this.mode === 'trial' || prac ? T.lineO[i0] : (k % 2 === 0 ? 1 : -1) * Math.min(2.8, T.hw - 1.5), prac && !e.player ? T.lineV[i0] * 0.8 : 0);
+      const lat0 = this.mode === 'trial' || prac ? T.lineO[i0] : (k % 2 === 0 ? 1 : -1) * Math.min(2.8, T.hw - 1.5);
+      car.place(i0, lat0, prac && !e.player ? T.lineV[i0] * 0.8 : 0);
       car.dist = car.s - T.length; car.lastS = car.s;
+      car.box = { i: i0, d: lat0, dist: car.dist }; // its grid box (where a formation lap ends)
       car.gridPos = k + 1; car.lap = 0; car.lapStart = 0; car.lapTimes = []; car.bestLap = Infinity; car.cpTimes = [];
       car.sector = 0; car.sectorStart = 0; car.sectorTimes = [NaN, NaN, NaN]; car.lastSectors = [NaN, NaN, NaN];
       car.trackLimits = 0; car.offTrack = false; car.lapValid = true; car.penalty = 0; car.finished = false; car.finishTime = 0;
@@ -1220,6 +1231,9 @@ class Race {
       else this.ais.push(new AIDriver(car, e.dr.skill * (0.97 + 0.03 * e.tm.perf.a), hashStr(e.dr.code) ^ (k * 7919)));
     });
     if (this.mode === 'trial' || this.mode === 'practice') { this.phase = 'green'; this.greenT = 10; }
+    // formation lap ('drive': the player drives it, 'auto': driven for them): races only, not qualifying or online
+    this.form = null;
+    if ((opts.formation === 'drive' || opts.formation === 'auto') && this.mode === 'race' && !this.quali && !this.online && this.cars.length > 1) this.startFormation(opts.formation);
     // weather: 'dry' | 'wet' | 'mixed' (dry start, rain arrives during the race, may stop again)
     this.weather = opts.weather || 'dry';
     this.env = { wet: this.weather === 'wet' ? 0.8 : 0, rain: this.weather === 'wet' ? 0.75 : 0 };
@@ -1559,14 +1573,15 @@ class Race {
   step(dt, playerInput) {
     const T = this.track;
     this.time += dt;
-    if (this.phase === 'grid' || this.phase === 'lights') {
+    if (this.phase === 'formation') this.formStep(dt);
+    else if (this.phase === 'grid' || this.phase === 'lights') {
       this.lightsT += dt;
       const on = clamp(Math.floor(this.lightsT - 2), 0, 5);
       if (this.lightsT > 2) this.phase = 'lights';
       if (on !== this.lightsOn) { this.lightsOn = on; this.emit('light', { n: on }); }
       if (this.lightsT >= this.lightsOutAt) { this.phase = 'green'; this.lightsOn = 0; this.greenT = 0; this.emit('go', {}); this.cars.forEach((c) => (c.lapStart = this.time)); }
     } else this.greenT += dt;
-    const held = this.phase !== 'green';
+    const form = this.phase === 'formation', held = this.phase === 'grid' || this.phase === 'lights';
     // slipstream + dirty air from the nearest car ahead
     for (const c of this.cars) {
       let tow = 0, dirty = 0;
@@ -1582,6 +1597,11 @@ class Race {
     // inputs
     const inputs = this.cars.map((c) => {
       if (c === this.player) {
+        if (form) {
+          if (c.formIn) return { steer: 0, throttle: 0, brake: 1, noReverse: true }; // in the grid box, waiting for the field
+          if (this.form.guide) return this.form.ai.control(dt, this.cars, this); // Auto, or lining up over the last metres
+          return playerInput;
+        }
         if (held) {
           // jump start detection: the car is held on the brakes, but moving counts
           const inp = Object.assign({}, playerInput); inp.brake = Math.max(inp.brake, inp.throttle > 0.1 ? 0.0 : 1); inp.noReverse = true;
@@ -1600,7 +1620,7 @@ class Race {
       if (c.parked) { c.vx = c.vy = c.r = 0; c.throttle = 0; c.brake = 1; return; }
       if (c.dnf && !c.pit) { this.retireStep(c, dt); return; }
       if (c.dnf && c.pit && c.pit.phase !== 'in' && c.pit.phase !== 'queue') { this.announceDnf(c); c.pit.phase = 'parked'; c.parked = true; c.parkedAt = this.time; c.vx = 0; return; } // retires in the pit box (out of its team-mate's way)
-      if (c !== this.player) this.aiPitDecision(c); else if (!this.online) this.engineer(c);
+      if (form) { /* no pit stops or engineer calls on the formation lap */ } else if (c !== this.player) this.aiPitDecision(c); else if (!this.online) this.engineer(c);
       if (c.pit || this.pitEntry(c)) { this.pitStep(c, dt); return; }
       c.step(dt, inputs[i]);
       if (held && c === this.player && !c.jump && c.dist - (c.gridDist ?? (c.gridDist = c.dist)) > 0.8) { c.jump = true; c.penalty += 5; this.emit('msg', { car: c, text: 'Jump start: 5 second penalty', kind: 'warn' }); }
@@ -1609,8 +1629,95 @@ class Race {
     this.damageStep();
     this.raceControl(dt);
     this.weatherStep(dt);
-    for (const c of this.cars) this.progress(c);
+    if (!form) for (const c of this.cars) this.progress(c); // the formation lap is not a racing lap: no timing, no lap count
   }
+  // ---- formation lap -----------------------------------------------------------------------------------------------
+  // The field leaves the grid in order and follows the pole car round at a steady pace, weaving on the straights to warm
+  // the tyres; near the grid each car runs down the middle and stops in its own box. When every car is in place the
+  // usual start follows (lights, jump starts). The player drives it ('drive'; the last metres into the box are done for
+  // them) or watches ('auto')
+  startFormation(kind) {
+    const T = this.track; let lapT = 0;
+    for (let i = 0; i < T.n; i++) lapT += T.ds / this.formPace(i);
+    this.phase = 'formation';
+    this.form = { t: 0, auto: kind === 'auto', guide: kind === 'auto', order: this.cars.slice().sort((a, b) => a.gridPos - b.gridPos), readyT: 0, lapT, maxT: lapT * 1.8 + 45, passed: null, passT: 0, pen: false, ai: new AIDriver(this.player, 1, 4242), ers: this.player.ersMode };
+    for (const c of this.cars) { c.weave = (hashStr(c.driver.code) % 628) / 100; c.formIn = false; c.formStill = 0; }
+  }
+  formPace(i) { return Math.min(this.track.lineV[i] * 0.72, 56); } // under 3/4 of racing speed, at most 200 km/h
+  formRem(c) { return c.box.dist + this.track.length - c.dist; } // metres to its grid box, a lap on
+  formStalled(c) { return c.dnf || c.parked || c.formStill > 4; } // stopped out on the lap: the field drives round it
+  // the speed a car may do: the pace, stopping in its box, and its place behind the nearest car on the road that starts
+  // ahead of it (until that car is lining up in its own box, which is in front of this one)
+  formLimit(c) {
+    const rem = this.formRem(c);
+    if (!this.form || c.formIn || rem < 0.35) return 0;
+    let v = Math.min(this.formPace(c.idx), Math.sqrt(2 * 1.6 * (rem - 0.3)) + 0.25), gap = Infinity, a = null;
+    if (this.formWeave(c)) v = Math.min(v, 40); // weaving, at about 145 km/h
+    for (const o of this.cars) if (o !== c && o.gridPos < c.gridPos && !this.formStalled(o) && !o.formIn && o.dist > c.dist && o.dist - c.dist < gap && this.formRem(o) > 40) { gap = o.dist - c.dist; a = o; }
+    if (a) v = Math.min(v, Math.max(0, a.vx + (gap - 14) * 0.5));
+    return v;
+  }
+  // overtaking on the formation lap: only round a stopped car, or a car that starts behind (back into grid order)
+  formMayPass(c, o) { return this.formStalled(o) || o.gridPos > c.gridPos; }
+  // where across the track: the racing line (weaving on the straights once the field is away), then the middle of the
+  // grid (clear of the cars already in their boxes), then across into its own box
+  formLat(c) {
+    const T = this.track, rem = this.formRem(c), line = T.lineO[c.idx];
+    const s01 = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+    if (rem < 230) return lerp(lerp(line, 0, s01((230 - rem) / 80)), c.box.d, s01((32 - rem) / 20));
+    if (this.formWeave(c)) return line + Math.sin(c.dist / 6 + c.weave) * 1.3;
+    return line;
+  }
+  // weaving (to put heat in the tyres): on the straights, once the field is away, until the last part of the lap
+  formWeave(c) {
+    const T = this.track, k = (j) => Math.abs(T.lineK[(c.idx + j) % T.n]) < 1 / 600;
+    return this.form.t > 12 && c.vx > 8 && this.formRem(c) > 400 && k(0) && k(Math.round(40 / T.ds));
+  }
+  formStep(dt) {
+    const F = this.form, P = this.player; F.t += dt;
+    if (!F.said && F.t > 1) { F.said = true; this.emit('formation', { auto: F.auto }); } // (once the picture is up and running)
+    const remP = this.formRem(P);
+    // stopped out on the lap (or short of the box): driven round, and after a while moved to its grid box
+    for (const c of this.cars) {
+      if (c.dnf || c.formIn) { c.formStill = 0; continue; }
+      const rem = this.formRem(c);
+      c.formStill = Math.abs(c.vx) < 0.6 && F.t > 10 ? c.formStill + dt : 0;
+      const ai = c !== P || F.guide;
+      if (c.formStill > (rem < 60 && ai ? 3 : ai ? 12 : 8)) this.formToBox(c, c === P);
+    }
+    // the last metres into the box are driven for the player (and a box overshot is a move back into it)
+    if (!F.guide && !P.dnf && !P.formIn && remP > 0 && remP < 75 && P.vx < 28) { F.guide = true; F.ers = P.ersMode; F.ai.lat = P.d - this.track.lineO[P.idx]; F.ai.latT = F.ai.lat; this.emit('formguide', {}); }
+    if (!P.dnf && !P.formIn && remP < -4) this.formToBox(P, true);
+    // no overtaking: passing the car ahead on the grid is a warning, and a penalty if the place isn't given back
+    if (!F.guide && !P.dnf && !P.formIn) {
+      let ahead = null;
+      for (let j = F.order.indexOf(P) - 1; j >= 0; j--) if (!this.formStalled(F.order[j])) { ahead = F.order[j]; break; }
+      if (F.passed && (this.formStalled(F.passed) || P.dist < F.passed.dist - 1)) F.passed = null;
+      else if (!F.passed && ahead && ahead.vx > 4 && P.dist > ahead.dist + 3) { F.passed = ahead; F.passT = 0; this.emit('msg', { car: P, text: `No overtaking on the formation lap: let ${ahead.driver.name} back past`, kind: 'warn' }); }
+      if (F.passed && (F.passT += dt) > 20 && !F.pen) { F.pen = true; P.penalty += 5; (P.penalties = P.penalties || []).push('Overtaking on the formation lap'); this.emit('msg', { car: P, text: 'Overtaking on the formation lap: 5 second penalty', kind: 'warn' }); }
+    }
+    for (const c of this.cars) if (!c.dnf && !c.formIn && Math.abs(this.formRem(c)) < 1.6 && Math.abs(c.d - c.box.d) < 1.3 && Math.abs(c.vx) < 0.3) c.formIn = true;
+    F.readyT = this.cars.every((c) => c.dnf || c.formIn) ? F.readyT + dt : 0;
+    if (F.readyT > 1.5 || F.t > F.maxT) this.endFormation(); // all in place (or it has taken far too long)
+  }
+  formToBox(c, told) {
+    c.place(c.box.i, c.box.d, 0); c.dist = c.box.dist + this.track.length; c.lastS = c.s; c.formIn = true;
+    if (told && c === this.player) this.emit('msg', { car: c, text: 'Moved to your grid slot', kind: 'info' });
+  }
+  // the field in its boxes (exactly), the lap's distance taken off, then the start as usual
+  endFormation() {
+    if (!this.form) return;
+    for (const c of this.cars) {
+      if (c.dnf) continue;
+      c.place(c.box.i, c.box.d, 0); c.dist = c.box.dist; c.lastS = c.s; c.gridDist = undefined; c.formIn = false;
+      c.lap = 0; c.lapStart = 0; c.cpTimes = []; c.sector = 0; c.sectorStart = 0; c.sectorTimes = [NaN, NaN, NaN]; c.offTrack = false; c.lapValid = true;
+    }
+    for (const a of this.ais) { a.lat = a.latT = 0; a.passCar = null; a.defT = 0; }
+    this.player.ersMode = this.form.ers; // (the guide's driving chose its own)
+    this.form = null; this.phase = 'grid'; this.lightsT = 0; this.lightsOn = 0;
+    this.emit('formdone', {});
+  }
+  skipFormation() { if (this.phase === 'formation') this.endFormation(); }
   progress(c) {
     const T = this.track;
     // timing checkpoints every 50 m (for gaps)
@@ -1694,7 +1801,7 @@ class Race {
   standings() {
     if (this._stT === this.time && this._stN === this.finishOrder.length && this._st) return this._st;
     const fin = this.finishOrder.slice();
-    const rest = this.cars.filter((c) => !c.finished).sort((a, b) => (a.dnf ? 1 : 0) - (b.dnf ? 1 : 0) || b.dist - a.dist);
+    const rest = this.cars.filter((c) => !c.finished).sort(this.phase === 'formation' ? (a, b) => a.gridPos - b.gridPos : (a, b) => (a.dnf ? 1 : 0) - (b.dnf ? 1 : 0) || b.dist - a.dist); // the formation lap: grid order
     this._stT = this.time; this._stN = this.finishOrder.length; return (this._st = fin.concat(rest));
   }
   gapBetween(a, b) {

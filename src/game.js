@@ -6,7 +6,7 @@ const fmtGap = (g) => (g >= 0 ? '+' : '-') + Math.abs(g).toFixed(3);
 const QUALITY = ['Low', 'Medium', 'High', 'Ultra'];
 
 const DEFAULTS = {
-  mode: 'race', compound: 'M', track: 'parco', team: 'ardent', driver: 'PRI', laps: 5, opponents: 21, aiPace: 0.96, grid: 'mid',
+  mode: 'race', compound: 'M', track: 'parco', team: 'ardent', driver: 'PRI', laps: 5, opponents: 21, aiPace: 0.96, grid: 'mid', formation: 'drive',
   tc: 2, abs: true, autoGear: true, steerAssist: true, wheelAssist: false, aeroAuto: true, line: 'corners',
   quality: 2, fov: 56, touch: 'auto', touchSteer: 'buttons', tiltInvert: false, touchSens: 1, touchSize: 'M', touchLayout: 'split', analogPedals: true, haptics: true, touchAssist: true, mirrors: true, volume: 0.7, autoRes: false, showPerf: false, rumbleLevel: 'strong', sfx: 1, voiceVol: 0.9, stab: 1, engineSound: 'v8', brakeAssist: false, damage: 'real', mouseSteer: 'grab', mouseSens: 1, tod: 'auto', heat: false, lens: true, mwHints: 0, weekend: 'race', pracLen: 10, ao: true, triggerRumble: true, wheelFfb: 0.7, wheelDamp: 0.3, wheelInvert: false, setupWing: 0, setupBias: 56, setupPress: 'mid', setupGear: 'mid', radio: 'voice', traffic: 0, weather: 'dry', units: 'kmh', camera: 'cockpit', deadzone: 0.06, linearity: 1.4, hud: 'auto',
 };
@@ -572,7 +572,7 @@ const App = {
       const race = new Race(T, {
         mode, weather: cfg ? cfg.weather || 'dry' : settings.weather, laps: cfg ? cfg.laps : settings.laps, opponents: opp, team, driver, gridSlot, aiPace: settings.aiPace, compound: settings.compound,
         replaceCode: cfg && cfg.replaceCode, upgrades: cfg && cfg.upgrades, gridOrder: cfg && cfg.gridOrder, quali: cfg && cfg.quali,
-        remotes: cfg && cfg.remotes, lightsOutAt: cfg && cfg.lightsOutAt, seed: cfg && cfg.seed, damage: settings.damage, rival: cfg && cfg.career && Career.data ? Career.data.rival : null,
+        remotes: cfg && cfg.remotes, lightsOutAt: cfg && cfg.lightsOutAt, seed: cfg && cfg.seed, damage: settings.damage, formation: cfg && cfg.pitStart ? 'off' : settings.formation, // (a pit lane start waits in the pits) rival: cfg && cfg.career && Career.data ? Career.data.rival : null,
         assist: { tc: settings.tc, abs: settings.abs, autoGear: settings.autoGear, stab: settings.stab, brakeAssist: !!settings.brakeAssist },
       });
       if (cfg && cfg.online) race.lightsT = -(4 - (Date.now() - cfg.ref) / 1000); // lights start 4 s after the host pressed start, for everyone
@@ -582,6 +582,7 @@ const App = {
         this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m);
       });
       PitCrew.reset(this.worldRoot);
+      this.gridMark(race.phase === 'formation');
       this.setupCockpit(race.player);
       this.setupRealism(race.player);
       if (mode === 'trial' && !(cfg && cfg.quali)) this.setupGhost(T, team);
@@ -597,7 +598,7 @@ const App = {
       if (settings.quality === 0) liteMaterials(this.worldRoot);
       Hud.show(race); MouseWheel.show(!this.touchOn); $('#loading').hidden = true; $('#perf').hidden = !settings.showPerf; this.pm = null;
       this.setupTouch(true);
-      this.paused = false;
+      this.paused = false; document.body.classList.remove('is-paused');
       this.resize();
     }, 30);
   },
@@ -679,7 +680,7 @@ const App = {
     MouseWheel.show(false);
     store.set('running', null);
     if (this.session && this.session.mirror) { this.session.mirror.sides.forEach((sd) => sd.rt.dispose()); this.session.mirror = null; } // free the mirror pictures
-    document.body.classList.remove('starting');
+    document.body.classList.remove('starting', 'formation', 'is-paused'); $('#formbar').hidden = true;
     Radio.reset();
     if (Replay.on) { Replay.on = false; $('#replay').hidden = true; document.body.classList.remove('replaying'); }
     $('#perf').hidden = true;
@@ -700,7 +701,7 @@ const App = {
     if (!this.session) return;
     this.paused = force !== undefined ? force : !this.paused;
     $('#pause').hidden = !this.paused;
-    $('#pc-btns').hidden = this.paused;
+    $('#pc-btns').hidden = this.paused; document.body.classList.toggle('is-paused', this.paused);
     $('#p-restart').hidden = !!this.session.online; // an online race restarts for everyone or no one
     $('#p-pad').innerHTML = Pads.summary(); $('#p-pad').hidden = !$('#p-pad').innerHTML;
     { const t = this.session.race.strategyText(this.session.race.player); $('#p-strat').textContent = t; $('#p-strat').hidden = !t; }
@@ -714,8 +715,9 @@ const App = {
         el.querySelector('ol').scrollTop = 1e6;
       } }
     $('#p-garage').hidden = this.session.race.mode !== 'practice' || !!this.session.race.player.pit;
+    $('#p-skipform').hidden = this.session.race.phase !== 'formation';
     { const el = $('#p-obj'), c = this.cfg, R = this.session.race, on = this.paused && c && c.career;
-      el.innerHTML = on ? (!c.sprint ? CareerGoals.briefHTML() : '') + (R.mode === 'race' && R.phase !== 'grid' ? Champ.liveHTML(R, !!c.sprint) : '') : ''; el.hidden = !el.innerHTML; }
+      el.innerHTML = on ? (!c.sprint ? CareerGoals.briefHTML() : '') + (R.mode === 'race' && R.phase !== 'grid' && R.phase !== 'formation' ? Champ.liveHTML(R, !!c.sprint) : '') : ''; el.hidden = !el.innerHTML; }
     if (!this.paused) Menu.raceSettings(false);
     if (this.paused) this.audio.silence();
   },
@@ -867,7 +869,7 @@ const App = {
       race.requestPit(P, next); Radio.boxCall(next);
       Hud.banner(next ? `Box this lap: ${COMPOUNDS[next].name} tyres` : 'Pit stop cancelled', next ? 'info' : 'warn');
     }
-    if (inp.resetPressed && race.phase === 'green') {
+    if (inp.resetPressed && (race.phase === 'green' || (race.phase === 'formation' && !P.formIn && !race.form.guide))) {
       if (P.dnf && race.mode === 'race') Hud.flash('Retired from the race');
       else if (P.pit && race.mode === 'race') Hud.flash('In the pit lane: the car drives itself until the pit exit');
       else this.resetPlayer(race);
@@ -1045,6 +1047,38 @@ const App = {
   // may the setup change now? Practice, time trial and the grid: yes; once a race is under way: no (it applies next session)
   setupAllowed() { const S = this.session; if (!S) return true; const r = S.race; return !(r.mode === 'race' && r.phase === 'green'); },
   setupLockText() { return 'Car setup is locked during the race: it applies next session'; },
+  // the formation lap: your grid box lit up on the road (with your grid position in it) until the grid has formed
+  gridMark(on) {
+    const S = this.session; if (!S) return;
+    if (!on) { if (S.gridMark) S.gridMark.visible = S.gridTag.visible = false; return; }
+    const race = S.race, P = race.player, T = race.track, b = P.box;
+    if (!S.gridMark) {
+      const tex = canvasTex(256, 112, (g, w, h) => {
+        g.fillStyle = 'rgba(255,210,31,0.16)'; g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#ffd21f'; g.lineWidth = 7; g.strokeRect(4, 4, w - 8, h - 8);
+        g.save(); g.translate(w * 0.5, h / 2); g.rotate(Math.PI / 2); g.fillStyle = 'rgba(255,210,31,0.9)'; g.font = 'bold 54px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(`P${P.gridPos}`, 0, 0); g.restore();
+      }, { clamp: true });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 2.7), decal(new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }), 6));
+      m.rotation.x = -Math.PI / 2; m.renderOrder = 2;
+      const i = b.i, x = T.px[i] + T.nx[i] * b.d + T.tx[i] * 0.15, y = T.py[i] + T.ny[i] * b.d + T.ty[i] * 0.15;
+      m.rotation.z = Math.atan2(T.ty[i], T.tx[i]); m.position.copy(W(x, y, groundUnder(T, x, y) + 0.03));
+      this.worldRoot.add(m); S.gridMark = m;
+      const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(128, 96, (g, w, h) => {
+        g.fillStyle = 'rgba(10,12,16,0.8)'; g.beginPath(); g.roundRect ? g.roundRect(8, 4, w - 16, 54, 12) : g.rect(8, 4, w - 16, 54); g.fill();
+        g.fillStyle = '#ffd21f'; g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(`P${P.gridPos}`, w / 2, 33);
+        g.beginPath(); g.moveTo(w / 2 - 18, 64); g.lineTo(w / 2 + 18, 64); g.lineTo(w / 2, 92); g.closePath(); g.fill();
+      }), transparent: true, depthWrite: false, toneMapped: false, sizeAttenuation: false })); // the same size on screen however far away
+      tag.scale.set(0.1, 0.075, 1); tag.position.copy(m.position).add(new THREE.Vector3(0, 2.2, 0)); tag.renderOrder = 3; tag.visible = false;
+      this.worldRoot.add(tag); S.gridTag = tag;
+    }
+    S.gridMark.visible = true;
+  },
+  skipFormation() {
+    const S = this.session; if (!S || S.race.phase !== 'formation') return;
+    S.race.skipFormation(); this.handleEvents(S.race);
+    for (const c of S.race.cars) { c._px = c.x; c._py = c.y; c._ph = c.h; }
+    if (this.paused) this.togglePause(false);
+  },
   // back on the racing line, standing still, with every sliding/pit state cleared and the camera behind the car
   resetPlayer(race, why) {
     const P = race.player, T = race.track, S = this.session;
@@ -1070,6 +1104,9 @@ const App = {
       Radio.event(e, race); Ach.liveCheck(race, e);
       if (e.type === 'light') { if (e.n > 0) this.audio.beep(520, 0.15, 0.2); if (e.n === 1 && !this.touchOn) Hud.banner('← → steer · A accelerate · D brake', 'info'); }
       else if (e.type === 'go') { this.audio.beep(880, 0.3, 0.25); Hud.banner('Lights out', 'go'); this.audio.cheer(0.8); }
+      else if (e.type === 'formation') { Hud.banner(e.auto ? 'Formation lap' : 'Formation lap: follow the car ahead · no overtaking', 'info'); Radio.say(`Formation lap. Keep heat in the tyres, weave on the straights. You line up P${race.player.gridPos}.`, 2); }
+      else if (e.type === 'formguide') Hud.banner(`Lining up in your grid slot · P${race.player.gridPos}`, 'info');
+      else if (e.type === 'formdone') { if (this.session) this.session.camSmooth = null; this.gridMark(false); Hud.banner('Grid formed: watch the lights', 'info'); }
       else if (e.type === 'msg' && e.car === race.player) Hud.banner(e.text, e.kind);
       else if (e.type === 'damage' && e.car === race.player) { Hud.banner(e.text.split('. ')[0].replace(/[.!]$/, ''), 'warn'); if (settings.haptics && navigator.vibrate) try { navigator.vibrate(60); } catch (x) { /* no vibration */ } }
       else if (e.type === 'dnf' && e.car !== race.player && race.mode === 'race') Hud.flash(`${e.car.driver.abbr || e.car.driver.code} retires: ${e.reason.toLowerCase()}`);
@@ -1692,7 +1729,7 @@ const Hud = {
       if (r.vsc) el.textContent = `VSC ≤ ${Math.round(r.vscCap(P) * (settings.units === 'mph' ? 2.237 : 3.6))}`;
       else if (r.sc) { const k = r.sc.order.indexOf(P), ahead = k <= 0 ? r.sc : r.sc.order[k - 1], gap = ahead.dist - P.dist; el.textContent = `SAFETY CAR · ${k <= 0 ? 'SC' : ahead.driver.abbr || ahead.driver.code} ${Math.max(0, Math.round(gap))} m`; } }
     hudText('#h-lap', race.mode === 'race' ? `${clamp(P.lap, 1, race.laps)}/${race.laps}` : race.mode === 'practice' ? `${Math.max(1, P.lap)} · ∞` : String(Math.max(1, P.lap)));
-    hudText('#h-time', P.lap >= 1 ? fmtTime(lapT) : race.mode !== 'race' ? 'Out lap' : race.phase === 'green' && race.greenT > 0 ? fmtTime(race.greenT) : '0:00.000'); // the race clock runs from lights out
+    hudText('#h-time', P.lap >= 1 ? fmtTime(lapT) : race.mode !== 'race' ? 'Out lap' : race.phase === 'formation' ? 'Formation' : race.phase === 'green' && race.greenT > 0 ? fmtTime(race.greenT) : '0:00.000'); // the race clock runs from lights out
     hudEl('#h-time').classList.toggle('invalid', race.mode !== 'race' && !P.lapValid && P.lap >= 1);
     hudText('#h-delta', this.delta === null ? '' : (this.delta < 0 ? '-' : '+') + Math.abs(this.delta).toFixed(2));
     hudSet('#h-delta', 'className', this.delta === null ? '' : this.delta < 0 ? 'good' : 'bad');
@@ -1707,9 +1744,18 @@ const Hud = {
     });
     // start lights overlay
     const lb = hudEl('#lightsbar');
-    document.body.classList.toggle('starting', race.mode === 'race' && (race.phase !== 'green' || race.greenT < 1.5) && !Replay.on);
-    if (race.mode === 'race' && race.phase !== 'green') { lb.hidden = false; $$('.lamp', lb).forEach((l, i) => l.classList.toggle('on', race.lightsOn > i)); }
-    else if (race.greenT > 1.5) lb.hidden = true; else $$('.lamp', lb).forEach((l) => l.classList.remove('on'));
+    const form = race.phase === 'formation' && !Replay.on;
+    document.body.classList.toggle('starting', race.mode === 'race' && !form && (race.phase !== 'green' || race.greenT < 1.5) && !Replay.on);
+    document.body.classList.toggle('formation', form);
+    { const fb = hudEl('#formbar'); fb.hidden = !form;
+      if (form) {
+        const F = race.form, rem = race.formRem(P), left = race.cars.filter((c) => !c.dnf && !c.formIn).length, dU = settings.units === 'mph' ? rem / 1609.34 : rem / 1000;
+        hudText('#fb-info', P.formIn ? `In your slot · ${left} car${left === 1 ? '' : 's'} to come` : F.guide && !F.auto ? `Lining up · P${P.gridPos}` : `Grid slot P${P.gridPos} · ${rem > 950 ? dU.toFixed(1) + (settings.units === 'mph' ? ' mi' : ' km') : Math.max(0, Math.round(rem)) + ' m'}`);
+        if (S.gridTag) S.gridTag.visible = !P.formIn && rem < 450 && rem > 12; // the marker over your box, down the last straight
+        hudHidden('#fb-warn', !F.passed); if (F.passed) hudText('#fb-warn', `Let ${F.passed.driver.abbr || F.passed.driver.code} back past`);
+      } }
+    if (race.mode === 'race' && race.phase !== 'green' && !form) { lb.hidden = false; $$('.lamp', lb).forEach((l, i) => l.classList.toggle('on', race.lightsOn > i)); }
+    else if (race.greenT > 1.5 || form) lb.hidden = true; else $$('.lamp', lb).forEach((l) => l.classList.remove('on'));
     // timing tower
     if (race.mode === 'race') {
       const st = race.standings(), leader = st[0], N = st.length, me = st.indexOf(P);
@@ -1739,7 +1785,7 @@ const Hud = {
           const lapsDown = Math.floor((leader.dist - c.dist) / race.track.length);
           // before the first timing loops (the run from the grid) estimate the gap from distance and speed
           let g = race.gapBetween(leader, c); if (!(g > 0)) g = Math.max(0, leader.dist - c.dist) / Math.max(15, c.vx);
-          gap = race.phase !== 'green' && race.time < 1 ? '' : lapsDown >= 1 && !c.finished ? `+${lapsDown} lap` : fmtGap(g);
+          gap = race.phase !== 'green' ? '' : lapsDown >= 1 && !c.finished ? `+${lapsDown} lap` : fmtGap(g);
         }
         if (c.dnf) gap = 'OUT'; else if (c.pit && !c.finished && i > 0) gap = 'PIT';
         r.children[3].textContent = gap;
@@ -2221,6 +2267,7 @@ const Menu = {
     // tilt test meter in Settings: the dot follows the phone while the Controls tab is open
     setInterval(() => { const d = $('#tilt-test-dot'); if (!d || $('#tilt-test').hidden || App.session) return; if (!Tilt.zeroSet && Tilt.have) { Tilt.centre(); Tilt.zeroSet = true; } d.style.transform = `translateX(${-Tilt.steer(settings) * 0.45 * (d.parentElement.clientWidth || 200)}px)`; }, 50);
     setInterval(() => { const S = App.session; if (!S || App.paused || !$('#results').hidden || Replay.on) Pads.nav(); }, 16);
+    $('#p-skipform').onclick = () => App.skipFormation(); $('#fb-skip').onclick = (e) => { e.currentTarget.blur(); App.skipFormation(); };
     $('#p-garage').onclick = () => { const r = App.session.race, P = r.player, cmp = P.pitReq || P.compound; if (r.toBox(P, cmp)) { App.togglePause(false); Hud.banner(`In the pit box: ${COMPOUNDS[cmp].name} tyres going on`, 'info'); } };
     // PC race buttons drive the same actions as the keys: held while the mouse is down, a press when released
     $$('#pc-btns [data-act]').forEach((b) => {
