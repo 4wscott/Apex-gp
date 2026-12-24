@@ -419,6 +419,29 @@ const App = {
   render(cam) {
     if (this.composer) this.composer.render(); else this.renderer.render(this.scene, cam || this.camera);
   },
+  // shaders compiled ahead of time (while loading) must be the versions the scene is really drawn with. With the effects
+  // chain on, the scene is drawn into its own picture (linear colour, the tone curve comes later), and those are different
+  // shaders from the ones for drawing straight to the screen. Compiled for the screen, every material was compiled a
+  // second time the first time it showed up: the wheel blur discs at the start, sparks, the rain... each a stutter
+  intoScenePicture(fn) {
+    const r = this.renderer, prev = r.getRenderTarget();
+    try { r.setRenderTarget(this.composer ? this.composer.renderTarget1 : null); fn(); } catch (e) { /* older drivers: compiled on first sight instead */ } finally { r.setRenderTarget(prev); }
+  },
+  // every shader the session can need, compiled now behind the loading screen rather than the first time something shows
+  // up (the start, the first crash, the safety car, rain, the pit crew), when each one is a visible stutter on a phone.
+  // What is hidden is shown, wherever it is, for one draw of the whole picture (that also builds its shadow and
+  // contact-shadow versions, which a plain compile doesn't), then hidden again
+  warmShaders() {
+    const shown = [], unculled = [], sm = this.renderer.shadowMap, S = this.session;
+    // first the things the first frames would change: the rain streaks exist, and your paint has its reflection (a
+    // different shader from the sky's light it starts with)
+    if (S) try { this.weatherVisuals(0, S.race); this.realismFrame(S.race.player, this.camera); } catch (e) { /* the frames do it */ }
+    this.scene.traverse((o) => { if (!o.visible) { o.visible = true; shown.push(o); } });
+    for (const o of shown) o.traverse((q) => { if (q.frustumCulled) { q.frustumCulled = false; unculled.push(q); } });
+    try { this.intoScenePicture(() => this.renderer.compile(this.scene, this.camera)); sm.needsUpdate = true; this.render(); }
+    catch (e) { /* compiled on first sight instead */ }
+    finally { for (const o of unculled) o.frustumCulled = true; for (const o of shown) o.visible = false; sm.needsUpdate = true; }
+  },
   getTrack(id) {
     if (!this.trackCache[id]) this.trackCache[id] = buildTrack(TRACKS.find((t) => t.id === id));
     return this.trackCache[id];
@@ -566,7 +589,7 @@ const App = {
     $('#loading').hidden = false; $('#menu').hidden = true; document.activeElement?.blur?.(); // menu focus must not hold on to keys in the car
     setTimeout(() => {
       this.buildScene(T, cfg && cfg.tod);
-      this.previewCar = null; this.fireworks = null;
+      this.previewCar = null; this.fireworks = null; this.fwReady = null;
       const team = cfg ? cfg.team : TEAMS.find((t) => t.id === settings.team), driver = cfg ? cfg.driver : team.drivers.find((d) => d.code === settings.driver) || team.drivers[0];
       const opp = mode === 'trial' ? 0 : mode === 'practice' ? (cfg && cfg.wkSession ? cfg.opponents : settings.traffic) : cfg ? cfg.opponents : settings.opponents;
       const gridSlot = { pole: 0, mid: Math.floor(opp / 2), back: opp, random: Math.floor(Math.random() * (opp + 1)) }[settings.grid];
@@ -583,7 +606,7 @@ const App = {
         this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m);
       });
       PitCrew.reset(this.worldRoot);
-      if (race.mode === 'race' || race.mode === 'practice') PitCrew.prewarm(race.player.team, this.renderer, this.camera, this.scene);
+      if (race.mode === 'race' || race.mode === 'practice') this.intoScenePicture(() => PitCrew.prewarm(race.player.team, this.renderer, this.camera, this.scene));
       this.gridMark(race.phase === 'formation');
       this.setupCockpit(race.player);
       this.setupRealism(race.player);
@@ -591,13 +614,18 @@ const App = {
       $('#p-finishq').hidden = !(cfg && (cfg.quali || cfg.wkSession === 'P')); $('#p-finishq').textContent = cfg && cfg.wkSession ? 'End session' : 'Finish qualifying';
       Weekend.startNote(race);
       this.buildRacingLine(T);
-      try { this.renderer.compile(this.scene, this.camera); } catch (e) { /* older drivers: compile lazily */ }
       this.pf = null; this.resScale = this.resScale || 1;
       store.set('running', { at: Date.now(), q: settings.quality, track: T.spec.id, mode });
       Replay.reset(race); applySetup(race.player); Radio.reset(); this.sc = null; this.debris = null; this.fparts = null;
+      // made now (hidden), not at the first crash or the first safety car: their shaders are compiled below, during loading,
+      // instead of freezing the screen at exactly the moment something happens
+      this.ensureDebris(); if (race.mode === 'race' && !race.quali) { this.scMesh(true); this.scMesh(false); }
+      this.fwReady = race.mode === 'race' ? new Fireworks(this.worldRoot, T, GFX.mainStand) : null; if (this.fwReady) this.fwReady.pts.visible = false; // (the chequered flag's: lit when you finish)
       if (cfg && cfg.career && cfg.upgrades) addUpgradeParts(race.player.mesh, cfg.upgrades, race.player.team);
       this.skids = new Skids(this.worldRoot); this.previewSpot = undefined;
       if (settings.quality === 0) liteMaterials(this.worldRoot);
+      this.warmShaders();
+      if (cfg && cfg.online) race.lightsT = -(4 - (Date.now() - cfg.ref) / 1000); // (again, now loading is done: the lights stay in step with everyone's however long it took)
       Hud.show(race); MouseWheel.show(!this.touchOn); $('#loading').hidden = true; $('#perf').hidden = !settings.showPerf; this.pm = null;
       this.setupTouch(true);
       this.paused = false; document.body.classList.remove('is-paused');
@@ -980,20 +1008,20 @@ const App = {
       }
     }
   },
+  ensureDebris() {
+    if (this.debris) return this.debris;
+    const N = 240, shard = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.015, 0.12), GFX.mats.carbon, N); shard.count = 0; shard.castShadow = true; this.worldRoot.add(shard);
+    return (this.debris = { shard, k: 0, N, m4: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler() });
+  },
   spawnDebris(c) {
-    if (!this.debris) {
-      const N = 240, g = new THREE.BufferGeometry();
-      const shard = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.015, 0.12), GFX.mats.carbon, N); shard.count = 0; shard.castShadow = true; this.worldRoot.add(shard);
-      this.debris = { shard, k: 0, N, m4: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler() };
-    }
-    const D = this.debris, n = 4 + Math.floor(Math.min(8, c.impact / 6));
+    const D = this.ensureDebris(), n = 4 + Math.floor(Math.min(8, c.impact / 6));
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = 0.5 + Math.random() * 5, sc = 0.5 + Math.random() * 1.4;
       D.e.set(0, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.3); D.q.setFromEuler(D.e);
       D.m4.compose(new THREE.Vector3(c.x + Math.cos(a) * r, 0.012, -(c.y + Math.sin(a) * r)), D.q, new THREE.Vector3(sc, 1, sc * (0.6 + Math.random())));
       D.shard.setMatrixAt(D.k, D.m4); D.k = (D.k + 1) % D.N; D.shard.count = Math.max(D.shard.count, D.k || D.N);
     }
-    D.shard.instanceMatrix.needsUpdate = true;
+    D.shard.instanceMatrix.needsUpdate = true; D.shard.boundingSphere = null; // (its bounds are worked out again: pieces from a later crash elsewhere were culled with the first one's)
     if (this.particles.sets.smoke) for (let i = 0; i < 6; i++) this.particles.spawn('smoke', c.x + (Math.random() - 0.5) * 2, 0.4, -c.y + (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 3, 1, (Math.random() - 0.5) * 3);
   },
   // the safety car: a silver road car with a roof light bar that flashes orange
@@ -1141,7 +1169,7 @@ const App = {
         }
         S.ghostRec = []; S.ghostT = 0;
         if (race.quali && race.player.lapTimes.length >= 2 && !S.qualiDone) { S.qualiDone = true; setTimeout(() => { if (this.session === S) { if (this.cfg && this.cfg.wkSession) Weekend.endSession(race); else Career.finishQuali(race); } }, 1800); }
-      } else if (e.type === 'finish' && e.car === race.player) { Hud.banner(`Chequered flag: P${e.pos}`, 'go'); this.audio.cheer(e.pos <= 3 ? 1.4 : 1); if (race.mode === 'race' && !this.fireworks) this.fireworks = new Fireworks(this.worldRoot, race.track, GFX.mainStand); }
+      } else if (e.type === 'finish' && e.car === race.player) { Hud.banner(`Chequered flag: P${e.pos}`, 'go'); this.audio.cheer(e.pos <= 3 ? 1.4 : 1); if (race.mode === 'race' && !this.fireworks) { this.fireworks = this.fwReady || new Fireworks(this.worldRoot, race.track, GFX.mainStand); this.fireworks.pts.visible = true; this.fwReady = null; } }
     }
     race.events.length = 0;
     Radio.frame(race);
@@ -1506,12 +1534,12 @@ class Skids {
     const mat = new THREE.MeshBasicMaterial({ color: 0x0b0b0b, alphaMap: tex, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -24 });
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.3).rotateX(-Math.PI / 2), mat, this.N);
     this.mesh.frustumCulled = false; this.mesh.count = 0; this.mesh.visible = false; root.add(this.mesh); // drawn once there is a mark
-    this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.up = new THREE.Vector3(0, 1, 0);
+    this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.up = new THREE.Vector3(0, 1, 0); this.p = new THREE.Vector3(); this.s = new THREE.Vector3();
   }
   add(x0, y0, x1, y1) {
     const len = Math.hypot(x1 - x0, y1 - y0); if (len < 0.05) return;
     this.q.setFromAxisAngle(this.up, Math.atan2(y1 - y0, x1 - x0));
-    this.m4.compose(new THREE.Vector3((x0 + x1) / 2, 0.012, -(y0 + y1) / 2), this.q, new THREE.Vector3(len + 0.05, 1, 1));
+    this.m4.compose(this.p.set((x0 + x1) / 2, 0.012, -(y0 + y1) / 2), this.q, this.s.set(len + 0.05, 1, 1));
     this.mesh.setMatrixAt(this.k, this.m4); this.k = (this.k + 1) % this.N; this.mesh.count = Math.max(this.mesh.count, this.k || this.N); this.mesh.visible = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
@@ -1613,6 +1641,7 @@ function groundUnder(T, x, y) {
 // browser redo style and layout work, which costs on a phone even when the text is the same)
 const HUD_EL = new Map();
 function hudEl(sel) { let e = HUD_EL.get(sel); if (!e || !e.isConnected) { e = document.querySelector(sel); HUD_EL.set(sel, e); } return e; }
+function setText(e, v) { v = String(v); if (e.textContent !== v) e.textContent = v; }
 function hudText(sel, v) { const e = hudEl(sel); if (!e) return; v = String(v); if (e.textContent !== v) e.textContent = v; }
 function hudHidden(sel, v) { const e = hudEl(sel); if (e && e.hidden !== !!v) e.hidden = !!v; }
 function hudHTML(sel, v) { const e = hudEl(sel); if (e && e._hudHTML !== v) { e._hudHTML = v; e.innerHTML = v; } }
@@ -1776,11 +1805,12 @@ const Hud = {
       hudEl('#tower-wrap').classList.toggle('open', open && N > cap); hudEl('#tower-wrap').classList.toggle('folded', !open && N > Math.min(cap, 8));
       if (divAt > 0) { if (this.tdiv.nextSibling !== this.rows[divAt]) this.rows[divAt].before(this.tdiv); } else if (this.tdiv.parentNode) this.tdiv.remove();
       st.forEach((c, i) => {
-        const r = this.rows[i]; r.classList.toggle('me', c === P); r.style.display = show[i] ? '' : 'none';
+        // (written only when something changed: rewriting 20 rows every frame made the page lay the tower out again each time)
+        const r = this.rows[i]; r.classList.toggle('me', c === P); const disp = show[i] ? '' : 'none'; if (r.style.display !== disp) r.style.display = disp;
         r.classList.toggle('pit', !!c.pit); r.classList.toggle('out', !!c.dnf);
-        r.children[0].textContent = i + 1;
-        r.children[1].style.background = c.team.c1;
-        r.children[2].textContent = c.driver.abbr || c.driver.code;
+        setText(r.children[0], i + 1);
+        if (r.children[1].dataset.c !== c.team.c1) { r.children[1].dataset.c = c.team.c1; r.children[1].style.background = c.team.c1; }
+        setText(r.children[2], c.driver.abbr || c.driver.code);
         let gap;
         if (i === 0) gap = c.finished ? 'Finish' : 'Leader';
         else {
@@ -1790,7 +1820,7 @@ const Hud = {
           gap = race.phase !== 'green' ? '' : lapsDown >= 1 && !c.finished ? `+${lapsDown} lap` : fmtGap(g);
         }
         if (c.dnf) gap = 'OUT'; else if (c.pit && !c.finished && i > 0) gap = 'PIT';
-        r.children[3].textContent = gap;
+        setText(r.children[3], gap);
       });
     }
     // dashboard visibility per camera
@@ -2317,7 +2347,8 @@ const Menu = {
   // render team car portraits (one at a time so the menu stays responsive)
   fillCarImages(root = document) {
     const imgs = $$('img.t-car', root).filter((im) => !im.src);
-    const step = () => { const im = imgs.shift(); if (!im) return; const url = App.carThumb(TEAMS.find((t) => t.id === im.dataset.team)); if (url) im.src = url; requestAnimationFrame(step); };
+    // (not while racing: each one builds and draws a whole car, a stutter at the start of a race begun before they were done)
+    const step = () => { if (App.session) { setTimeout(step, 1000); return; } const im = imgs.shift(); if (!im) return; const url = App.carThumb(TEAMS.find((t) => t.id === im.dataset.team)); if (url) im.src = url; requestAnimationFrame(step); };
     requestAnimationFrame(step);
   },
   buildTeams() {

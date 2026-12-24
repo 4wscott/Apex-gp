@@ -222,13 +222,17 @@ function computeElevation(T) {
 // height of the road at sample i, lat metres to the left of the centreline (banking, a slight crown on the tarmac)
 function roadZ(T, i, lat) { return T.hasElev ? T.h[i] + lat * T.bankL[i] - T.crown * Math.min(Math.abs(lat), T.hw) : 0; }
 // height, slope (dh/dx, dh/dy in the sim's plane) and vertical curvature under a point near sample i
+// (the answer is one object, reused: read what you need from it before the next call)
+const ROAD_AT = { z: 0.5, gx: 0.5, gy: 0.5, kv: 0.5, lat: 0.5 };
 function roadAt(T, x, y, i) {
-  const n = T.n, ox = x - T.px[i], oy = y - T.py[i], along = (ox * T.tx[i] + oy * T.ty[i]) / T.ds, lat = ox * T.nx[i] + oy * T.ny[i];
-  if (!T.hasElev) return { z: 0, gx: 0, gy: 0, kv: 0, lat };
+  const n = T.n, ox = x - T.px[i], oy = y - T.py[i], along = (ox * T.tx[i] + oy * T.ty[i]) / T.ds, lat = ox * T.nx[i] + oy * T.ny[i], R = ROAD_AT;
+  R.lat = lat;
+  if (!T.hasElev) { R.z = 0; R.gx = 0; R.gy = 0; R.kv = 0; return R; }
   const j = along >= 0 ? (i + 1) % n : (i - 1 + n) % n, f = Math.min(1, Math.abs(along));
   const hh = T.h[i] + (T.h[j] - T.h[i]) * f, bk = T.bankL[i] + (T.bankL[j] - T.bankL[i]) * f, gr = T.grade[i] + (T.grade[j] - T.grade[i]) * f;
   const sl = bk - (Math.abs(lat) < T.hw ? T.crown * Math.sign(lat) : 0);
-  return { z: hh + lat * bk - T.crown * Math.min(Math.abs(lat), T.hw), gx: gr * T.tx[i] + sl * T.nx[i], gy: gr * T.ty[i] + sl * T.ny[i], kv: T.kv[i] + (T.kv[j] - T.kv[i]) * f, lat };
+  R.z = hh + lat * bk - T.crown * Math.min(Math.abs(lat), T.hw); R.gx = gr * T.tx[i] + sl * T.nx[i]; R.gy = gr * T.ty[i] + sl * T.ny[i]; R.kv = T.kv[i] + (T.kv[j] - T.kv[i]) * f;
+  return R;
 }
 
 // spatial hash of centreline samples (40 m cells)
@@ -435,7 +439,24 @@ const COMPOUNDS = {
 };
 
 // ---- car damage, part by part. Health 1 = perfect, 0 = gone. sus and tyre run FL, FR, RL, RR (left = +y in the car)
-function freshDamage() { return { fwL: 1, fwR: 1, rw: 1, floor: 1, sus: [1, 1, 1, 1], tyre: [1, 1, 1, 1], punct: [0, 0, 0, 0], pu: 1, overRev: 0, noses: 0 }; }
+// number fields that will hold fractions, stored once as a fraction first so they are floating-point fields from the
+// start. Otherwise the JavaScript engine changes the object's hidden class the first time a fraction lands there, which
+// can be a minute into the race (the first touch, the first mistake, the first rain), and throws away the compiled
+// physics and AI code built for the old one: a stall, then slow, garbage-heavy steps until it is rebuilt. No values change
+function asFloats(o, keys) { for (const k of keys) { const v = o[k]; if (typeof v === 'number') { o[k] = 0.5; o[k] = v; } } }
+const floats4 = (v) => { const a = [0.5, 0.5, 0.5, 0.5]; a.fill(v); return a; }; // [v, v, v, v] that can hold fractions without changing kind
+const CAR_FLOATS = ['x', 'y', 'h', 'd', 's', 'dist', 'lastS', 'vx', 'vy', 'r', 'ay', 'axS', 'delta', 'throttle', 'brake', 'rpm', 'soc', 'shiftTimer', 'stopT',
+  'tempF', 'tempR', 'wear', 'slipF', 'slipR', 'wheelAng', 'tow', 'dirty', 'simT', 'z', 'slopeL', 'slopeT', 'loadK', 'FyRprev', 'ayR', 'frontSat', 'rearSat',
+  'steerTq', 'impact', 'impactPeak', 'kerbHit', 'gripWet', 'dmgPace', 'dmgPull', 'incT', 'lastBrush', 'scrapeT', 'tyreSave', 'lapStart', 'sectorStart', 'finishTime', 'formStill', 'weave'];
+const AI_FLOATS = ['lat', 'latT', 'stuckT', 'react', 'pace', 'noise', 'noiseT', 'defT', 'errT', 'errK', 'slideT', 'yieldT', 'aggr', 'composure'];
+const ONES4 = Object.freeze([1, 1, 1, 1]); // undamaged corners (read only)
+const BY_GRID = (a, b) => a.gridPos - b.gridPos, BY_ROAD = (a, b) => (a.dnf ? 1 : 0) - (b.dnf ? 1 : 0) || b.dist - a.dist; // running order
+const HOLD_IN_BOX = Object.freeze({ steer: 0, throttle: 0, brake: 1, noReverse: true }), COAST = Object.freeze({ steer: 0, throttle: 0, brake: 0 }); // fixed inputs (read only)
+// tyre grip against its temperature (best at the compound's working temperature), and the heat a tyre sheds past ~125 C
+// (the rubber sheds heat fast there, and grip already falls)
+function tempGrip(cp, t) { return (0.86 + 0.14 * Math.exp(-(((t - cp.temp) / 28) ** 2))) * cp.grip; }
+function overHeat(t) { return Math.max(0, t - 125) * 0.08; }
+function freshDamage() { const D = { fwL: 1, fwR: 1, rw: 1, floor: 1, sus: floats4(1), tyre: floats4(1), punct: [0, 0, 0, 0], pu: 1, overRev: 0, noses: 0 }; asFloats(D, ['fwL', 'fwR', 'rw', 'floor', 'pu', 'overRev']); return D; }
 const DNF_SUS = 0.15;
 // the car's outline for wall contact (m, x forward, y left): nose tip, front wing tips, the four tyres' outer edges,
 // rear wing corners. It matches the drawn car (which is scaled 1.08)
@@ -454,6 +475,19 @@ class Car {
     this.assist = opts.assist || { tc: 2, abs: true, autoGear: true };
     this.compound = opts.compound || 'M';
     this.damageMode = opts.damage || 'real'; // 'off' | 'visual' (shows, doesn't change the handling) | 'real'
+    // every field the race fills in later, declared here so all cars keep one shape. A field first added halfway through a
+    // race gives that car a new hidden class, and the compiled physics, AI and collision code built for the old one is
+    // thrown away and rebuilt (slow steps and a lot of garbage for the phone to collect, all race long). The values are
+    // what the code already assumed for a missing field (0 where it reads `|| 0`, 1 where it reads `?? 1`, else undefined)
+    this.simT = 0; this.z = 0; this.slopeL = 0; this.slopeT = 0; this.loadK = 1; this.assisting = false; this.dmgPull = 0; this.bottoming = false;
+    this.gripWet = 1; this.dmgPace = 1; this.ayR = 0; this.absAct = false; this.tcAct = false; this.FyRprev = 0; this.frontSat = 0; this.rearSat = 0;
+    this.steerTq = 0; this.incT = 0; this.impactPeak = 0; this.lastBrush = -1e9 - 0.5; this.scrapeT = 0; this.ext = 0; this.justShifted = 0; this.tyreSave = 0;
+    this.lapsLed = 0; this.limiter = false; this.weave = 0; this.formIn = false; this.formStill = 0;
+    this.dmgNews = this.vscRolled = this.lapWarn = this.lapLog = this.planSeen = this.usedCompounds = this.stintStart = this.dmgCorner = undefined;
+    this.dnfSaid = this.parkedAt = this.missedGear = this.gridDist = this.stuck = this.stuckLap = this.penalties = this.dmgSaid = this.ruleMsg = undefined;
+    this.bigHit = this.remote = this.net = this.plan = this.box = undefined;
+    // (and the game's own: the drawn car, the setup's base values and telemetry, the position before the last physics step)
+    this.mesh = this.pBase = this.tele = this.teleLast = this.crashSnd = this.netSeen = this._dnfRec = this._incT = this.rpPit = undefined; this.setupWear = 1; this._px = this._py = this._ph = undefined;
     this.reset();
   }
   // the front wing as one number, for everything that only cares about the nose (pit calls, network, the HUD)
@@ -463,7 +497,9 @@ class Car {
   // anything still wrong with the car (0 = perfect)
   damageLevel() {
     const D = this.dmg; if (!D) return 0;
-    return Math.max(1 - D.fwL, 1 - D.fwR, 1 - D.rw, 1 - D.floor, 1 - D.pu, ...D.sus.map((x) => 1 - x), ...D.tyre.map((x) => 1 - x));
+    let m = Math.max(1 - D.fwL, 1 - D.fwR, 1 - D.rw, 1 - D.floor, 1 - D.pu); // (every car, every frame: no throwaway arrays)
+    for (let i = 0; i < 4; i++) m = Math.max(m, 1 - D.sus[i], 1 - D.tyre[i]);
+    return m;
   }
   puncture(i) { const D = this.dmg; if (this.damageMode === 'off' || D.punct[i]) return; D.punct[i] = 1; this.dmgNews = { part: 'tyre', i }; }
   // an impact: lx/ly is the direction of the hit in the car's own frame (forward / left), vn the closing speed in m/s
@@ -611,7 +647,7 @@ class Car {
     const D = this.dmg, real = this.damageMode === 'real';
     const fw = real ? (D.fwL + D.fwR) / 2 : 1, rwH = real ? D.rw : 1, flH = real ? D.floor : 1, puH = real ? D.pu : 1;
     if (this.damageMode !== 'off') for (let i = 0; i < 4; i++) if (D.punct[i]) D.tyre[i] = Math.max(0.05, D.tyre[i] - dt / 4); // a puncture goes down over ~4 s
-    const tyreH = real ? D.tyre : [1, 1, 1, 1], susH = real ? D.sus : [1, 1, 1, 1];
+    const tyreH = real ? D.tyre : ONES4, susH = real ? D.sus : ONES4;
     // a pull to one side: a missing wing half, bent toe on a front corner (more under braking), a flat tyre dragging
     const vk = Math.min(1, vxa / 60);
     this.dmgPull = real ? ((D.fwR - D.fwL) * 0.0015 * vk + ((1 - susH[0]) - (1 - susH[1])) * (0.004 + brk * 0.006) + ((1 - susH[3]) - (1 - susH[2])) * 0.002
@@ -670,7 +706,6 @@ class Car {
     FzF = Math.max(FzF, 200); FzR = Math.max(FzR, 200);
     const cp = COMPOUNDS[this.compound], wet = this.env ? this.env.wet : 0;
     this.gripWet = wetGrip(this.compound, wet);
-    const gripT = (t) => (0.86 + 0.14 * Math.exp(-(((t - cp.temp) / 28) ** 2))) * cp.grip;
     const wearF = 1 - 0.09 * this.wear - 0.5 * Math.max(0, this.wear - 0.65) ** 2 * 4; // grip falls away sharply past ~65 % wear
     // bent suspension and flat tyres cost grip on their axle
     const axF = (1 - 0.2 * (2 - susH[0] - susH[1]) / 2) * (0.4 + 0.6 * Math.min(tyreH[0], tyreH[1])), axR = (1 - 0.25 * (2 - susH[2] - susH[3]) / 2) * (0.4 + 0.6 * Math.min(tyreH[2], tyreH[3]));
@@ -681,8 +716,8 @@ class Car {
     this.ayR = lerp(this.ayR || 0, this.ay || 0, Math.min(1, dt / p.rollTau));
     let ltF = 1, ltR = 1;
     if (p.rollF !== ROLL_F0) { const dLT = (p.m * Math.abs(this.ayR) * p.h) / p.tw; ltF = 1 - p.kLT * (ltShare(p.rollF, FzF, dLT) - ltShare(ROLL_F0, FzF, dLT)); ltR = 1 - p.kLT * (ltShare(1 - p.rollF, FzR, dLT) - ltShare(1 - ROLL_F0, FzR, dLT)); } // the standard split: no change, no work
-    const capF = p.mu * smu * gripT(this.tempF) * wearF * this.gripWet * FzF * axF * ltF;
-    const capR = p.mu * p.muR * smu * gripT(this.tempR) * wearF * this.gripWet * FzR * axR * ltR;
+    const capF = p.mu * smu * tempGrip(cp, this.tempF) * wearF * this.gripWet * FzF * axF * ltF;
+    const capR = p.mu * p.muR * smu * tempGrip(cp, this.tempR) * wearF * this.gripWet * FzR * axR * ltR;
 
     // --- power unit
     const curve = clamp(0.55 + 0.45 * Math.sin(((this.rpm - 4000) / 8000) * Math.PI * 0.62), 0.3, 1);
@@ -796,9 +831,8 @@ class Car {
     // --- tyres: heat and wear
     const slipP = Math.abs(FyF * aF * vxs) + Math.abs(FyR * aR * vxs) + (this.lockF || this.lockR || this.spin ? 60e3 : 0);
     const cool = 0.004 * (1 + vxa / 80), roll = 0.005 * vxa;
-    const hot = (t) => Math.max(0, t - 125) * 0.08; // past ~125 C the rubber sheds heat fast (and grip already falls)
-    this.tempF += (roll + Math.abs(FyF * aF * vxs) * 1e-4 * (p.heatF || 1) + (this.lockF ? 20 : 0) - (this.tempF - 30) * cool - hot(this.tempF)) * dt;
-    this.tempR += (roll + Math.abs(FyR * aR * vxs) * 1e-4 * (p.heatR || 1) + (this.spin || this.lockR ? 20 : 0) - (this.tempR - 30) * cool - hot(this.tempR)) * dt;
+    this.tempF += (roll + Math.abs(FyF * aF * vxs) * 1e-4 * (p.heatF || 1) + (this.lockF ? 20 : 0) - (this.tempF - 30) * cool - overHeat(this.tempF)) * dt;
+    this.tempR += (roll + Math.abs(FyR * aR * vxs) * 1e-4 * (p.heatR || 1) + (this.spin || this.lockR ? 20 : 0) - (this.tempR - 30) * cool - overHeat(this.tempR)) * dt;
     this.tempF = clamp(this.tempF, 15, 150); this.tempR = clamp(this.tempR, 15, 150);
     this.wear = Math.min(1, this.wear + slipP * 1.1e-8 * cp.wear * (this.wearMul || 1) * (this.setupWear || 1) * (cp.wet && wet < 0.2 ? 3.5 : 1) * dt); // wet tyres overheat on a dry track
 
@@ -808,15 +842,16 @@ class Car {
     this.impact = 0;
     const nearWall = Math.abs(this.d) > Math.min(T.wallL[this.idx], T.wallR[this.idx]) - 3.6;
     if (nearWall) {
-      const hc = Math.cos(this.h), hs = Math.sin(this.h); let best = null;
-      for (const [cx, cy] of CAR_OUTLINE) {
-        const px = this.x + hc * cx - hs * cy, py = this.y + hs * cx + hc * cy;
+      const hc = Math.cos(this.h), hs = Math.sin(this.h); let bPen = 0, bJ = -1, bS2 = 0, bCx = 0, bCy = 0;
+      for (let q = 0; q < CAR_OUTLINE.length; q++) {
+        const cx = CAR_OUTLINE[q][0], cy = CAR_OUTLINE[q][1], px = this.x + hc * cx - hs * cy, py = this.y + hs * cx + hc * cy;
         const ox = px - T.px[this.idx], oy = py - T.py[this.idx], k = Math.round((ox * T.tx[this.idx] + oy * T.ty[this.idx]) / T.ds);
         const j = (((this.idx + k) % T.n) + T.n) % T.n, dd = (px - T.px[j]) * T.nx[j] + (py - T.py[j]) * T.ny[j];
         const pen = Math.abs(dd) - (dd >= 0 ? T.wallL : T.wallR)[j];
-        if (pen > 0 && (!best || pen > best.pen)) best = { pen, j, s2: dd >= 0 ? 1 : -1, cx, cy };
+        if (pen > 0 && (bJ < 0 || pen > bPen)) { bPen = pen; bJ = j; bS2 = dd >= 0 ? 1 : -1; bCx = cx; bCy = cy; }
       }
-      if (best) {
+      if (bJ >= 0) {
+        const best = { pen: bPen, j: bJ, s2: bS2, cx: bCx, cy: bCy }; // (only on contact)
         const nx = T.nx[best.j] * best.s2, ny = T.ny[best.j] * best.s2, pen = best.pen;
         this.x -= nx * pen; this.y -= ny * pen;
         const rx = hc * best.cx - hs * best.cy, ry = hs * best.cx + hc * best.cy; // contact point from the centre (world)
@@ -875,62 +910,65 @@ class Car {
 // spring back), friction where they scrape, and a turn about the contact point (a nose into a sidepod swings both
 // cars). Damage lands where they touched.
 const CAR_BOX = { off: 0.25, hl: 2.9, hw: 1.02 }, CAR_E = 0.08, CAR_MU = 0.25;
+const CORNER_SX = [1, 1, -1, -1], CORNER_SY = [1, -1, 1, -1];
+// (written with plain numbers, no little arrays: it runs for every close pair of cars 360 times a second, and the
+// arrays were garbage the phone had to collect. Same arithmetic in the same order, so the same results)
 function collideCars(cars) {
   const { off, hl, hw } = CAR_BOX;
   for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
     const A = cars[i], B = cars[j];
     if (Math.abs(A.x - B.x) > 7 || Math.abs(A.y - B.y) > 7) continue;
-    const au = [Math.cos(A.h), Math.sin(A.h)], av = [-au[1], au[0]], bu = [Math.cos(B.h), Math.sin(B.h)], bv = [-bu[1], bu[0]];
-    const ac = [A.x + au[0] * off, A.y + au[1] * off], bc = [B.x + bu[0] * off, B.y + bu[1] * off], d = [bc[0] - ac[0], bc[1] - ac[1]];
+    const aux = Math.cos(A.h), auy = Math.sin(A.h), avx = -auy, avy = aux, bux = Math.cos(B.h), buy = Math.sin(B.h), bvx = -buy, bvy = bux;
+    const acx = A.x + aux * off, acy = A.y + auy * off, bcx = B.x + bux * off, bcy = B.y + buy * off, dx = bcx - acx, dy = bcy - acy;
     // separating axes: each car's forward and side directions; the smallest overlap is the way out
-    let pen = Infinity, n = null, fromA = true;
-    for (const [ax, own] of [[au, 1], [av, 1], [bu, 0], [bv, 0]]) {
-      const ra = hl * Math.abs(au[0] * ax[0] + au[1] * ax[1]) + hw * Math.abs(av[0] * ax[0] + av[1] * ax[1]);
-      const rb = hl * Math.abs(bu[0] * ax[0] + bu[1] * ax[1]) + hw * Math.abs(bv[0] * ax[0] + bv[1] * ax[1]);
-      const dp = d[0] * ax[0] + d[1] * ax[1], o = ra + rb - Math.abs(dp);
+    let pen = Infinity, nx = 0, ny = 0, fromA = true;
+    for (let k = 0; k < 4; k++) {
+      const axx = k === 0 ? aux : k === 1 ? avx : k === 2 ? bux : bvx, axy = k === 0 ? auy : k === 1 ? avy : k === 2 ? buy : bvy;
+      const ra = hl * Math.abs(aux * axx + auy * axy) + hw * Math.abs(avx * axx + avy * axy);
+      const rb = hl * Math.abs(bux * axx + buy * axy) + hw * Math.abs(bvx * axx + bvy * axy);
+      const dp = dx * axx + dy * axy, o = ra + rb - Math.abs(dp);
       if (o <= 0) { pen = -1; break; }
-      if (o < pen) { pen = o; const sg = dp >= 0 ? 1 : -1; n = [ax[0] * sg, ax[1] * sg]; fromA = !!own; }
+      if (o < pen) { pen = o; const sg = dp >= 0 ? 1 : -1; nx = axx * sg; ny = axy * sg; fromA = k < 2; }
     }
     if (pen <= 0) continue;
     // the contact point: the corner of one car that is deepest inside the other
-    const corners = (c, u, v) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [c[0] + u[0] * hl * sx + v[0] * hw * sy, c[1] + u[1] * hl * sx + v[1] * hw * sy]);
-    let p;
-    if (fromA) { let bd = Infinity; for (const q of corners(bc, bu, bv)) { const k = q[0] * n[0] + q[1] * n[1]; if (k < bd) { bd = k; p = q; } } }
-    else { let bd = -Infinity; for (const q of corners(ac, au, av)) { const k = q[0] * n[0] + q[1] * n[1]; if (k > bd) { bd = k; p = q; } } }
+    let px = 0, py = 0;
+    if (fromA) { let bd = Infinity; for (let q = 0; q < 4; q++) { const sx = CORNER_SX[q], sy = CORNER_SY[q], qx = bcx + bux * hl * sx + bvx * hw * sy, qy = bcy + buy * hl * sx + bvy * hw * sy, k = qx * nx + qy * ny; if (k < bd) { bd = k; px = qx; py = qy; } } }
+    else { let bd = -Infinity; for (let q = 0; q < 4; q++) { const sx = CORNER_SX[q], sy = CORNER_SY[q], qx = acx + aux * hl * sx + avx * hw * sy, qy = acy + auy * hl * sx + avy * hw * sy, k = qx * nx + qy * ny; if (k > bd) { bd = k; px = qx; py = qy; } } }
     // push the two apart completely, shared by mass
     const mA = A.p.m, mB = B.p.m, wa = mB / (mA + mB), wb = mA / (mA + mB);
-    A.x -= n[0] * pen * wa; A.y -= n[1] * pen * wa; B.x += n[0] * pen * wb; B.y += n[1] * pen * wb;
-    const rA = [p[0] - A.x, p[1] - A.y], rB = [p[0] - B.x, p[1] - B.y], cr = (r, v) => r[0] * v[1] - r[1] * v[0];
-    const va = toWorld(A), vb = toWorld(B);
-    const vap = [va[0] - A.r * rA[1], va[1] + A.r * rA[0]], vbp = [vb[0] - B.r * rB[1], vb[1] + B.r * rB[0]];
-    const rel = [vbp[0] - vap[0], vbp[1] - vap[1]], relN = rel[0] * n[0] + rel[1] * n[1];
+    A.x -= nx * pen * wa; A.y -= ny * pen * wa; B.x += nx * pen * wb; B.y += ny * pen * wb;
+    const rAx = px - A.x, rAy = py - A.y, rBx = px - B.x, rBy = py - B.y;
+    const cA = Math.cos(A.h), sA = Math.sin(A.h), cB = Math.cos(B.h), sB = Math.sin(B.h);
+    let vax = A.vx * cA - A.vy * sA, vay = A.vx * sA + A.vy * cA, vbx = B.vx * cB - B.vy * sB, vby = B.vx * sB + B.vy * cB; // velocities in the world frame
+    const vapx = vax - A.r * rAy, vapy = vay + A.r * rAx, vbpx = vbx - B.r * rBy, vbpy = vby + B.r * rBx;
+    const relx = vbpx - vapx, rely = vbpy - vapy, relN = relx * nx + rely * ny;
     if (relN >= 0) continue; // already parting
-    const IA = A.p.Iz, IB = B.p.Iz, rnA = cr(rA, n), rnB = cr(rB, n);
+    const IA = A.p.Iz, IB = B.p.Iz, rnA = rAx * ny - rAy * nx, rnB = rBx * ny - rBy * nx;
     const jn = (-(1 + CAR_E) * relN) / (1 / mA + 1 / mB + (rnA * rnA) / IA + (rnB * rnB) / IB);
-    const t = [-n[1], n[0]], relT = rel[0] * t[0] + rel[1] * t[1], rtA = cr(rA, t), rtB = cr(rB, t);
+    const tx = -ny, ty = nx, relT = relx * tx + rely * ty, rtA = rAx * ty - rAy * tx, rtB = rBx * ty - rBy * tx;
     const jt = clamp(-relT / (1 / mA + 1 / mB + (rtA * rtA) / IA + (rtB * rtB) / IB), -CAR_MU * jn, CAR_MU * jn);
-    const J = [n[0] * jn + t[0] * jt, n[1] * jn + t[1] * jt];
-    va[0] -= J[0] / mA; va[1] -= J[1] / mA; vb[0] += J[0] / mB; vb[1] += J[1] / mB;
+    const Jx = nx * jn + tx * jt, Jy = ny * jn + ty * jt;
+    vax -= Jx / mA; vay -= Jy / mA; vbx += Jx / mB; vby += Jy / mB;
     // the turn from a hit grows with how hard it was: a light touch barely moves a car, a proper hit can spin it
     // AI against AI: the same solid contact, but light racing touches stay racing incidents (less turn, damage only
     // from a harder hit), so the field doesn't pile up; any contact involving the player is the full thing
     const you = A.isPlayer || B.isPlayer;
-    const hard = clamp((-relN - 4) / 8, 0.12, 1) * (you ? 1 : 0.35), dA = clamp(-cr(rA, J) / IA * hard, -1.8, 1.8), dB = clamp(cr(rB, J) / IB * hard, -1.8, 1.8);
+    const hard = clamp((-relN - 4) / 8, 0.12, 1) * (you ? 1 : 0.35), dA = clamp(-(rAx * Jy - rAy * Jx) / IA * hard, -1.8, 1.8), dB = clamp((rBx * Jy - rBy * Jx) / IB * hard, -1.8, 1.8);
     A.r = clamp(A.r + dA, -4, 4); B.r = clamp(B.r + dB, -4, 4);
-    fromWorld(A, va); fromWorld(B, vb);
+    { const ch = Math.cos(A.h), sh = Math.sin(A.h); A.vx = vax * ch + vay * sh; A.vy = -vax * sh + vay * ch; }
+    { const ch = Math.cos(B.h), sh = Math.sin(B.h); B.vx = vbx * ch + vby * sh; B.vy = -vbx * sh + vby * ch; }
     A.impact = Math.max(A.impact, -relN); B.impact = Math.max(B.impact, -relN); A.impactPeak = Math.max(A.impactPeak || 0, -relN); B.impactPeak = Math.max(B.impactPeak || 0, -relN);
     // damage where they touched, scaled like a wall hit
     if (-relN > (you ? 8 : 12)) {
       const vn = 12 + (-relN - (you ? 8 : 12)) * 1.15, loc = (c, x, y) => [x * Math.cos(c.h) + y * Math.sin(c.h), -x * Math.sin(c.h) + y * Math.cos(c.h)];
-      const [alx, aly] = loc(A, n[0], n[1]), [blx, bly] = loc(B, -n[0], -n[1]);
-      const [acx, acy] = loc(A, rA[0], rA[1]), [bcx, bcy] = loc(B, rB[0], rB[1]);
+      const [alx, aly] = loc(A, nx, ny), [blx, bly] = loc(B, -nx, -ny);
+      const [acx2, acy2] = loc(A, rAx, rAy), [bcx2, bcy2] = loc(B, rBx, rBy);
       const kind = you ? 'carYou' : 'car';
-      A.damageHit(alx, aly, vn, kind, { cx: acx, cy: acy }); B.damageHit(blx, bly, vn, kind, { cx: bcx, cy: bcy });
+      A.damageHit(alx, aly, vn, kind, { cx: acx2, cy: acy2 }); B.damageHit(blx, bly, vn, kind, { cx: bcx2, cy: bcy2 });
     }
   }
 }
-function toWorld(c) { const ch = Math.cos(c.h), sh = Math.sin(c.h); return [c.vx * ch - c.vy * sh, c.vx * sh + c.vy * ch]; }
-function fromWorld(c, w) { const ch = Math.cos(c.h), sh = Math.sin(c.h); c.vx = w[0] * ch + w[1] * sh; c.vy = -w[0] * sh + w[1] * ch; }
 
 // ---- AI driver ------------------------------------------------------------
 class AIDriver {
@@ -944,6 +982,9 @@ class AIDriver {
     this.passCar = null; this.passSide = 0; this.defT = 0; this.defMoved = false; this.errT = 0; this.errK = 1; this.inBZ = false;
     // composure: how a driver copes with a car right behind (0 cracks, 1 ice cold)
     this.composure = 0.15 + this.rng() * 0.8; this.slideT = 0; this.yieldT = 0;
+    this.cool = false; this.squeezed = false; this.emerg = false; this.defSide = 0; // (one shape from the start: see Car)
+    this._inp = { steer: 0.5, throttle: 0.5, brake: 0.5, steerFast: true, noReverse: false }; this._side = []; // reused every call
+    asFloats(this, AI_FLOATS);
   }
   // metres to the next braking zone along the racing line (or far)
   brakeAhead(maxM) {
@@ -966,7 +1007,7 @@ class AIDriver {
   }
   control(dt, cars, race) {
     const c = this.car, T = c.track, n = T.n, v = Math.max(c.vx, 0);
-    const inp = { steer: 0, throttle: 0, brake: 0, steerFast: true };
+    const inp = this._inp; inp.steer = 0; inp.throttle = 0; inp.brake = 0; inp.steerFast = true; inp.noReverse = false; // (one object per driver, refilled every call: read it before the next)
     const form = !!race && race.phase === 'formation'; // the formation lap: in grid order behind the car ahead, no racing
     if (race && race.phase !== 'green' && !form) { inp.brake = 1; return inp; }
     if (race && !form && race.greenT < this.react) { inp.brake = 1; return inp; }
@@ -977,7 +1018,7 @@ class AIDriver {
     // practice traffic (cars spread round the lap, on all sorts of laps and speeds): extra care, measured round the lap.
     // Races keep the racecraft as tuned (these measures cost more contacts than they save in a close pack)
     const prac = !!race && race.mode === 'practice';
-    let blocked = null, gapAhead = Infinity, attacker = null, attackGap = Infinity; const side = [];
+    let blocked = null, gapAhead = Infinity, attacker = null, attackGap = Infinity; const side = this._side; side.length = 0;
     const myO = T.lineO[c.idx] + this.lat;
     for (const o of cars) {
       if (o === c || o.parked || o.pit) continue;
@@ -1187,6 +1228,8 @@ const PIT_SPEED = 80 / 3.6;
 class Race {
   // mode: 'race' | 'trial' | 'practice' (open session: unlimited laps, optional traffic spread round the lap)
   constructor(track, opts) {
+    this.eng = this.engSay = this.debris = this.rc = this.yellow = this.vsc = this.sc = this._st = this._stN = undefined; this._stT = -0.5; // filled in later (one shape: see Car)
+    this._inputs = []; this._touching = []; // reused every step
     this.track = track; this.mode = opts.mode; this.laps = opts.laps || 5;
     this.aiPace = opts.aiPace || 1; this.time = 0; this.rivalCode = opts.rival || null; this.greenT = 0; this.phase = 'grid'; this.lightsT = 0; this.lightsOn = 0;
     this.lightsOutAt = opts.lightsOutAt ?? 3 + 5 * 1 + 0.4 + Math.random() * 1.6; // 5 lights 1 s apart, then a random hold
@@ -1248,6 +1291,8 @@ class Race {
     this.stratLog = []; this.trackWearK = 0.0095; // tyre wear per lap for a Medium at wear rate 1 (refined from the cars' own tyres)
     if (this.mode === 'race' && !this.quali) this.cars.forEach((c) => (c.plan = this.planStrategy(c, 1)));
     this.pit = pitLane(T);
+    for (const c of this.cars) asFloats(c, CAR_FLOATS);
+    asFloats(this, ['time', 'lightsT', 'greenT', '_stT']);
   }
   compoundRule(c) {
     const used = c.usedCompounds || [c.compound];
@@ -1448,6 +1493,8 @@ class Race {
     }
     const due = P.plan.stints.length > 1 ? P.plan.stints[0].to + 1 - P.lap : 99;
     if ((this.sc || this.vsc) && left > 2 && (due <= Math.max(3, this.laps * 0.3) || P.wear > 0.4)) say('sc' + (this.rc ? (this.rc.scCount || 0) + (this.rc.vscCount || 0) * 10 : 0), `${this.sc ? 'Safety car' : 'Virtual safety car'}: box this lap, it is a cheap stop.`);
+    let anyIn = false; for (const c of this.cars) if (c.pit && c.pit.phase === 'in') { anyIn = true; break; }
+    if (!anyIn) return; // the calls below are about a car ahead or behind that has just boxed (no need to sort the field every step)
     const st = this.standings(), i = st.indexOf(P), ahead = st[i - 1], behind = st[i + 1];
     if (behind && behind.pit && behind.pit.phase === 'in' && this.gapBetween(P, behind) < 2.5 && due <= 5) say('cover' + behind.driver.code + P.stops, `${behind.driver.abbr || behind.driver.code} has boxed for the undercut. Box this lap to cover.`);
     if (ahead && ahead.pit && ahead.pit.phase === 'in' && this.gapBetween(ahead, P) < 3) say('over' + ahead.driver.code + P.stops, `${ahead.driver.abbr || ahead.driver.code} has boxed. Push now, overcut.`);
@@ -1594,42 +1641,49 @@ class Race {
       }
       c.tow = tow; c.dirty = dirty;
     }
-    // inputs
-    const inputs = this.cars.map((c) => {
-      if (c === this.player) {
-        if (form) {
-          if (c.formIn) return { steer: 0, throttle: 0, brake: 1, noReverse: true }; // in the grid box, waiting for the field
-          if (this.form.guide) return this.form.ai.control(dt, this.cars, this); // Auto, or lining up over the last metres
-          return playerInput;
-        }
-        if (held) {
-          // jump start detection: the car is held on the brakes, but moving counts
-          const inp = Object.assign({}, playerInput); inp.brake = Math.max(inp.brake, inp.throttle > 0.1 ? 0.0 : 1); inp.noReverse = true;
-          return inp;
-        }
-        return playerInput;
-      }
-      if (c.remote || c.dnf) return null; // a retired car is not driven (and must not be 'recovered' back onto the track)
-      const ai = this.ais.find((a) => a.car === c); ai.cool = c.finished;
-      if (c.pit) { ai.stuckT = 0; ai.lat = ai.latT = 0; return { steer: 0, throttle: 0, brake: 0 }; }
-      return ai.control(dt, this.cars, this);
-    });
-    this.cars.forEach((c, i) => {
+    // inputs (plain loops and reused arrays: this runs 360 times a second)
+    const cars = this.cars, inputs = this._inputs; inputs.length = cars.length;
+    for (let i = 0; i < cars.length; i++) inputs[i] = this.inputFor(cars[i], dt, playerInput, form, held);
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
       if (held && c !== this.player) { c.vx = 0; c.vy = 0; c.r = 0; }
-      if (c.remote) { this.remoteStep(c, dt); return; }
-      if (c.parked) { c.vx = c.vy = c.r = 0; c.throttle = 0; c.brake = 1; return; }
-      if (c.dnf && !c.pit) { this.retireStep(c, dt); return; }
-      if (c.dnf && c.pit && c.pit.phase !== 'in' && c.pit.phase !== 'queue') { this.announceDnf(c); c.pit.phase = 'parked'; c.parked = true; c.parkedAt = this.time; c.vx = 0; return; } // retires in the pit box (out of its team-mate's way)
+      if (c.remote) { this.remoteStep(c, dt); continue; }
+      if (c.parked) { c.vx = c.vy = c.r = 0; c.throttle = 0; c.brake = 1; continue; }
+      if (c.dnf && !c.pit) { this.retireStep(c, dt); continue; }
+      if (c.dnf && c.pit && c.pit.phase !== 'in' && c.pit.phase !== 'queue') { this.announceDnf(c); c.pit.phase = 'parked'; c.parked = true; c.parkedAt = this.time; c.vx = 0; continue; } // retires in the pit box (out of its team-mate's way)
       if (form) { /* no pit stops or engineer calls on the formation lap */ } else if (c !== this.player) this.aiPitDecision(c); else if (!this.online) this.engineer(c);
-      if (c.pit || this.pitEntry(c)) { this.pitStep(c, dt); return; }
+      if (c.pit || this.pitEntry(c)) { this.pitStep(c, dt); continue; }
       c.step(dt, inputs[i]);
       if (held && c === this.player && !c.jump && c.dist - (c.gridDist ?? (c.gridDist = c.dist)) > 0.8) { c.jump = true; c.penalty += 5; this.emit('msg', { car: c, text: 'Jump start: 5 second penalty', kind: 'warn' }); }
-    });
-    collideCars(this.cars.filter((c) => !c.pit && !c.parked));
+    }
+    const touching = this._touching; touching.length = 0;
+    for (const c of cars) if (!c.pit && !c.parked) touching.push(c);
+    collideCars(touching);
     this.damageStep();
     this.raceControl(dt);
     this.weatherStep(dt);
     if (!form) for (const c of this.cars) this.progress(c); // the formation lap is not a racing lap: no timing, no lap count
+  }
+  // what drives a car this step: the player's input, its AI, or nothing (retired, or another player online)
+  inputFor(c, dt, playerInput, form, held) {
+    if (c === this.player) {
+      if (form) {
+        if (c.formIn) return HOLD_IN_BOX; // in the grid box, waiting for the field
+        if (this.form.guide) return this.form.ai.control(dt, this.cars, this); // Auto, or lining up over the last metres
+        return playerInput;
+      }
+      if (held) {
+        // jump start detection: the car is held on the brakes, but moving counts
+        const inp = Object.assign({}, playerInput); inp.brake = Math.max(inp.brake, inp.throttle > 0.1 ? 0.0 : 1); inp.noReverse = true;
+        return inp;
+      }
+      return playerInput;
+    }
+    if (c.remote || c.dnf) return null; // a retired car is not driven (and must not be 'recovered' back onto the track)
+    let ai = null; for (const a of this.ais) if (a.car === c) { ai = a; break; }
+    ai.cool = c.finished;
+    if (c.pit) { ai.stuckT = 0; ai.lat = ai.latT = 0; return COAST; }
+    return ai.control(dt, this.cars, this);
   }
   // ---- formation lap -----------------------------------------------------------------------------------------------
   // The field leaves the grid in order and follows the pole car round at a steady pace, weaving on the straights to warm
@@ -1801,7 +1855,7 @@ class Race {
   standings() {
     if (this._stT === this.time && this._stN === this.finishOrder.length && this._st) return this._st;
     const fin = this.finishOrder.slice();
-    const rest = this.cars.filter((c) => !c.finished).sort(this.phase === 'formation' ? (a, b) => a.gridPos - b.gridPos : (a, b) => (a.dnf ? 1 : 0) - (b.dnf ? 1 : 0) || b.dist - a.dist); // the formation lap: grid order
+    const rest = this.cars.filter((c) => !c.finished).sort(this.phase === 'formation' ? BY_GRID : BY_ROAD); // the formation lap: grid order
     this._stT = this.time; this._stN = this.finishOrder.length; return (this._st = fin.concat(rest));
   }
   gapBetween(a, b) {
