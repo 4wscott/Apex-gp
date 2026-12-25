@@ -18,6 +18,7 @@ const Crowd = {
   // scenery cells with a draw distance (grass, faded out by 70 m) are hidden beyond it
   lod() {
     if (typeof App === 'undefined' || !App.camera) return;
+    TreeLod.update(App.camera, App.renderer.domElement.height);
     const e = App.camera.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14];
     for (const m of GFX.farCells || []) {
       if (!m.userData.c) { m.updateWorldMatrix(true, false); m.userData.c = m.boundingSphere.center.clone().applyMatrix4(m.matrixWorld); m.userData.r = m.boundingSphere.radius; }
