@@ -88,6 +88,10 @@ const App = {
       mirrorGlass: new THREE.MeshStandardMaterial({ color: 0x9fb0c2, emissive: 0x3a4655, roughness: 0.15, metalness: 0.55 }),
     };
     this.scene = new THREE.Scene();
+    // part positions are worked out once per frame, by whichever view draws first. three.js would otherwise walk every
+    // object in the scene again for each view (the picture, the contact shadows, the paint reflection, the mirrors)
+    this.scene.matrixWorldAutoUpdate = false; this.posed = false;
+    { const rr = renderer.render.bind(renderer); renderer.render = (sc, cam) => { if (sc === this.scene && !(this.inFrame && this.posed)) { sc.updateMatrixWorld(); this.posed = true; } rr(sc, cam); }; }
     this.camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 30000);
     this.input = new Input(); this.audio = new AudioEngine(); this.audio.bankId = settings.engineSound;
     // browsers only allow sound after a tap or key press: start the menu music on the first one
@@ -129,7 +133,14 @@ const App = {
       // a soft effect: worked out at half the resolution (a quarter of the pixels) and scaled up, it looks the same
       const aoSize = ao.setSize.bind(ao); ao.setSize = (w, h) => aoSize(Math.max(1, Math.ceil(w / 2)), Math.max(1, Math.ceil(h / 2)));
       // the AO pass draws the scene again for its depth and normals: leave out what it can't visibly shade (the crowd)
-      const ov = ao.overrideVisibility.bind(ao); ao.overrideVisibility = () => { ov(); ao.scene.traverse((o) => { if (o.userData.noAO && o.visible) { ao._visibilityCache.set(o, true); o.visible = false; } }); };
+      const hid = [], AO_FAR = 45 * 45;
+      const walk = (o) => {
+        if (!o.visible) return;
+        if (o.isPoints || o.isLine || o.userData.noAO || (o.userData.car && o.position.distanceToSquared(this.camera.position) > AO_FAR)) { hid.push(o); o.visible = false; return; }
+        const ch = o.children; for (let i = 0; i < ch.length; i++) walk(ch[i]);
+      };
+      ao.overrideVisibility = () => { hid.length = 0; walk(ao.scene); r.shadowMap.autoUpdate = false; }; // (this frame's shadow map is already drawn)
+      ao.restoreVisibility = () => { for (const o of hid) o.visible = true; hid.length = 0; r.shadowMap.autoUpdate = true; };
     }
     if (GFX.mats && GFX.mats.blob) GFX.mats.blob.opacity = this.ao ? 0.65 : 1; // the cars' ground shadows: lighter where the contact-shadow pass darkens under them too
     // bloom works out its glow (from the brightest parts, at half size and below) but doesn't add it onto the picture: the
@@ -330,7 +341,8 @@ const App = {
   orbitEase(O, dt) {
     if (!O.on || this.paused || (this.orbitPtrs && this.orbitPtrs.size) || performance.now() - O.last < 2500) return;
     const k = 1 - Math.exp(-dt * 3);
-    O.yaw = angleDiff(O.yaw, 0) * (1 - k); // the short way back round O.pitch += (0.2 - O.pitch) * k; O.dist += (7 - O.dist) * k;
+    O.yaw = angleDiff(O.yaw, 0) * (1 - k); // the short way back round
+    O.pitch += (0.2 - O.pitch) * k; O.dist += (7 - O.dist) * k;
     if (Math.abs(O.yaw) < 0.02 && Math.abs(O.pitch - 0.2) < 0.02) { O.on = false; O.yaw = 0; }
   },
   // ---- frame pacing ------------------------------------------------------------------------------
@@ -596,14 +608,15 @@ const App = {
       const race = new Race(T, {
         mode, weather: cfg ? cfg.weather || 'dry' : settings.weather, laps: cfg ? cfg.laps : settings.laps, opponents: opp, team, driver, gridSlot, aiPace: settings.aiPace, compound: settings.compound,
         replaceCode: cfg && cfg.replaceCode, upgrades: cfg && cfg.upgrades, gridOrder: cfg && cfg.gridOrder, quali: cfg && cfg.quali,
-        remotes: cfg && cfg.remotes, lightsOutAt: cfg && cfg.lightsOutAt, seed: cfg && cfg.seed, damage: settings.damage, formation: cfg && cfg.pitStart ? 'off' : settings.formation, // (a pit lane start waits in the pits) rival: cfg && cfg.career && Career.data ? Career.data.rival : null,
+        remotes: cfg && cfg.remotes, lightsOutAt: cfg && cfg.lightsOutAt, seed: cfg && cfg.seed, damage: settings.damage, formation: cfg && cfg.pitStart ? 'off' : settings.formation, // (a pit lane start waits in the pits)
+        rival: cfg && cfg.career && Career.data ? Career.data.rival : null,
         assist: { tc: settings.tc, abs: settings.abs, autoGear: settings.autoGear, stab: settings.stab, brakeAssist: !!settings.brakeAssist },
       });
       if (cfg && cfg.online) race.lightsT = -(4 - (Date.now() - cfg.ref) / 1000); // lights start 4 s after the host pressed start, for everyone
       this.session = { T, race, acc: 0, meshes: [], camMode: settings.camera, camSmooth: null, finishedAt: 0, ghost: null, ghostRec: [], ghostT: 0, msgs: [], shake: 0, online: !!(cfg && cfg.online), netT: 0 };
       race.cars.forEach((c) => {
         const m = makeCar(c.team, c.driver.num, GFX.geo, GFX.mats, c.compound, c === race.player, c === race.player && cfg ? cfg.livery : null);
-        this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m);
+        this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m); if (m.detail && c !== race.player) addFarCar(m);
       });
       PitCrew.reset(this.worldRoot);
       if (race.mode === 'race' || race.mode === 'practice') this.intoScenePicture(() => PitCrew.prewarm(race.player.team, this.renderer, this.camera, this.scene));
@@ -754,6 +767,10 @@ const App = {
 
   frame(now) {
     requestAnimationFrame((t) => this.frame(t));
+    this.inFrame = true; this.posed = false;
+    try { this.frameBody(now); } finally { this.inFrame = false; }
+  },
+  frameBody(now) {
     if (this.pacing(now)) return; // a fast monitor the game can't keep up with: draw on every other refresh, evenly
     const raw = now - this.last; this.last = now;
     const dt = Math.min(0.1, this.smoothDt(raw) / 1000); // stays real time down to 10 fps instead of turning into slow motion
@@ -1195,6 +1212,7 @@ const App = {
     this.lightMats.forEach((m, k) => { const on = race.phase !== 'green' && race.lightsOn > k; m.emissiveIntensity = on ? 8 : 0; m.color.setHex(on ? 0xff3030 : 0x1a0000); });
     if (race.sc && !race.sc.gone) { if (!this.sc || !this.sc.grp.visible) this.scMesh(true); poseOnRoad(this.sc.grp, race.track, race.sc.x, race.sc.y, race.sc.h); this.sc.bar.material.emissiveIntensity = performance.now() % 500 < 250 ? 6 : 0.5; }
     else if (this.sc && this.sc.grp.visible) this.sc.grp.visible = false;
+    const farK = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.renderer.domElement.height); // metres per pixel, per metre of distance
     for (const c of race.cars) {
       const m = c.mesh;
       poseOnRoad(m.grp, race.track, c.x, c.y, c.h, Replay.on ? null : c.idx);
@@ -1232,7 +1250,10 @@ const App = {
       if (m.detail) {
         const d0 = c === P ? 0 : dx0(c, P), fd = (IS_TOUCH ? [12, 15, 18, 22] : [20, 30, 40, 40])[settings.quality] || 40, far = m.isFar ? d0 > fd * 0.8 : d0 > fd, noSh = m.noShadow ? d0 > 60 : d0 > 75; // detail drops sooner on Low and Medium
         if (far !== !!m.isFar) { m.isFar = far; for (const o of m.detail) o.layers.set(far ? 1 : 0); farDetach(m, far); }
-        if (noSh !== !!m.noShadow) { m.noShadow = noSh; for (const o of m.shadowed) o.castShadow = !noSh; }
+        if (noSh !== !!m.noShadow) { m.noShadow = noSh; for (const o of m.shadowed) o.castShadow = !noSh; if (m.farCar) m.farCar.paint.castShadow = m.farCar.rest.castShadow = !noSh; }
+        // further still, once a pixel covers about 5 cm of the car (so it goes by the camera, its zoom and the size of the
+        // picture): two light shapes instead of the whole car. A damaged car keeps its real parts
+        if (m.farCar) { const cp = this.camera.position, px = Math.hypot(m.grp.position.x - cp.x, m.grp.position.y - cp.y, m.grp.position.z - cp.z) * farK; showFarCar(m, !!m.isFar && !m.dv && c !== this.rpFocus && px > FAR_PX * (m.farCar.on ? 1 : 1.12)); }
       }
       m.frontWingOk = c.wingHealth;
       this.damageVisuals(c, m, dt, c === P || dx0(c, P) < 160);
@@ -1329,7 +1350,7 @@ const App = {
       mc.lookAt(mc.position.clone().add(back.multiplyScalar(10)).addScaledVector(side, 1.6).add(new THREE.Vector3(0, -0.35, 0)));
       P.mesh.grp.visible = false;
       const crowd = Crowd.meshes ? Crowd.meshes() : []; crowd.forEach((m) => (m.visible = false));
-      try { this.renderer.setRenderTarget(sd.rt); this.renderer.render(this.scene, mc); } finally { this.renderer.setRenderTarget(null); P.mesh.grp.visible = true; crowd.forEach((m) => (m.visible = true)); }
+      const SM = this.renderer.shadowMap; SM.autoUpdate = false; try { this.renderer.setRenderTarget(sd.rt); this.renderer.render(this.scene, mc); } finally { SM.autoUpdate = true; this.renderer.setRenderTarget(null); P.mesh.grp.visible = true; crowd.forEach((m) => (m.visible = true)); }
     }
     // steering wheel display at 20 Hz
     // wheel LEDs and rotaries follow the car every frame; the screen redraws at 20 Hz
@@ -1476,7 +1497,8 @@ function updateArms(m) {
       a.hand.getWorldPosition(_t); if (!a.hand.userData.wrist) _t.add(_c.set(-0.07, -0.01, 0).transformDirection(m.body.matrixWorld).multiplyScalar(0.07));
       const d = Math.min(S.distanceTo(_t), (la + lb) * 0.995), n = _t.clone().sub(S).normalize(), T = S.clone().addScaledVector(n, d);
       const x = (la * la - lb * lb + d * d) / (2 * d), h = Math.sqrt(Math.max(0, la * la - x * x));
-      _pole.copy(down).multiplyScalar(0.25).add(_c.set(0, 0, a.sd).transformDirection(m.body.matrixWorld)); // elbows out to the sides, as in a real cockpit _pole.addScaledVector(n, -_pole.dot(n)).normalize();
+      _pole.copy(down).multiplyScalar(0.25).add(_c.set(0, 0, a.sd).transformDirection(m.body.matrixWorld)); // elbows out to the sides, as in a real cockpit
+      _pole.addScaledVector(n, -_pole.dot(n)).normalize();
       const E = S.clone().addScaledVector(n, x).addScaledVector(_pole, h);
       aimBone(k.up, E0, E); aimBone(k.fore, k.hand.getWorldPosition(new THREE.Vector3()), T);
     }
@@ -2444,7 +2466,8 @@ const Menu = {
     $('#opts-sum2').textContent = $('#opts-sum').textContent;
     this.fitPickers(spec, dr);
     $('#pickers').hidden = career; $('.startbar').hidden = career;
-    { const guest = online && typeof Net !== 'undefined' && Net.peer && !Net.host; $('#pick-circuit').hidden = guest; $('#open-opts').hidden = guest; } // a guest races the host's circuit and settings $('#start').textContent = settings.mode === 'race' && settings.weekend === 'quali' ? 'Start qualifying' : { race: 'Start race', practice: 'Start practice', trial: 'Start trial' }[settings.mode] || 'Start';
+    { const guest = online && typeof Net !== 'undefined' && Net.peer && !Net.host; $('#pick-circuit').hidden = guest; $('#open-opts').hidden = guest; } // a guest races the host's circuit and settings
+    $('#start').textContent = settings.mode === 'race' && settings.weekend === 'quali' ? 'Start qualifying' : { race: 'Start race', practice: 'Start practice', trial: 'Start trial' }[settings.mode] || 'Start';
     if (online) $('#sum').innerHTML = `<b>Online</b> · ${Net.code ? `room ${Net.code} · ${Net.players.length} driver${Net.players.length === 1 ? '' : 's'}` : 'create or join a room'} · ${spec.name}, ${settings.laps} laps`;
   },
   // difficulty: one tap sets every driving aid and the AI pace
