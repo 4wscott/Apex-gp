@@ -616,7 +616,7 @@ const App = {
       this.session = { T, race, acc: 0, meshes: [], camMode: settings.camera, camSmooth: null, finishedAt: 0, ghost: null, ghostRec: [], ghostT: 0, msgs: [], shake: 0, online: !!(cfg && cfg.online), netT: 0 };
       race.cars.forEach((c) => {
         const m = makeCar(c.team, c.driver.num, GFX.geo, GFX.mats, c.compound, c === race.player, c === race.player && cfg ? cfg.livery : null);
-        this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m);
+        this.worldRoot.add(m.grp); this.session.meshes.push(m); c.mesh = m; m.grp.userData.car = true; carDetailLOD(m); if (m.detail && c !== race.player) addFarCar(m);
       });
       PitCrew.reset(this.worldRoot);
       if (race.mode === 'race' || race.mode === 'practice') this.intoScenePicture(() => PitCrew.prewarm(race.player.team, this.renderer, this.camera, this.scene));
@@ -1212,6 +1212,7 @@ const App = {
     this.lightMats.forEach((m, k) => { const on = race.phase !== 'green' && race.lightsOn > k; m.emissiveIntensity = on ? 8 : 0; m.color.setHex(on ? 0xff3030 : 0x1a0000); });
     if (race.sc && !race.sc.gone) { if (!this.sc || !this.sc.grp.visible) this.scMesh(true); poseOnRoad(this.sc.grp, race.track, race.sc.x, race.sc.y, race.sc.h); this.sc.bar.material.emissiveIntensity = performance.now() % 500 < 250 ? 6 : 0.5; }
     else if (this.sc && this.sc.grp.visible) this.sc.grp.visible = false;
+    const farK = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.renderer.domElement.height); // metres per pixel, per metre of distance
     for (const c of race.cars) {
       const m = c.mesh;
       poseOnRoad(m.grp, race.track, c.x, c.y, c.h, Replay.on ? null : c.idx);
@@ -1249,7 +1250,10 @@ const App = {
       if (m.detail) {
         const d0 = c === P ? 0 : dx0(c, P), fd = (IS_TOUCH ? [12, 15, 18, 22] : [20, 30, 40, 40])[settings.quality] || 40, far = m.isFar ? d0 > fd * 0.8 : d0 > fd, noSh = m.noShadow ? d0 > 60 : d0 > 75; // detail drops sooner on Low and Medium
         if (far !== !!m.isFar) { m.isFar = far; for (const o of m.detail) o.layers.set(far ? 1 : 0); farDetach(m, far); }
-        if (noSh !== !!m.noShadow) { m.noShadow = noSh; for (const o of m.shadowed) o.castShadow = !noSh; }
+        if (noSh !== !!m.noShadow) { m.noShadow = noSh; for (const o of m.shadowed) o.castShadow = !noSh; if (m.farCar) m.farCar.paint.castShadow = m.farCar.rest.castShadow = !noSh; }
+        // further still, once a pixel covers about 5 cm of the car (so it goes by the camera, its zoom and the size of the
+        // picture): two light shapes instead of the whole car. A damaged car keeps its real parts
+        if (m.farCar) { const cp = this.camera.position, px = Math.hypot(m.grp.position.x - cp.x, m.grp.position.y - cp.y, m.grp.position.z - cp.z) * farK; showFarCar(m, !!m.isFar && !m.dv && c !== this.rpFocus && px > FAR_PX * (m.farCar.on ? 1 : 1.12)); }
       }
       m.frontWingOk = c.wingHealth;
       this.damageVisuals(c, m, dt, c === P || dx0(c, P) < 160);

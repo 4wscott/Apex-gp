@@ -2174,7 +2174,7 @@ function loadModels() {
   const plain = (g) => { g.scene.traverse((o) => { if (!o.geometry) return; for (const [k, a] of Object.entries(o.geometry.attributes)) if (a.isInterleavedBufferAttribute) o.geometry.setAttribute(k, a.clone()); }); return g; };
   const get = (k) => fetch(MODEL_DATA[k]).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => L.parse(b, '', ok, no))).then(plain);
   return Promise.all([get('helmet'), get('driver'), MODEL_DATA.crew ? get('crew') : null]).then(([h, d, cr]) => { GFX.models = { helmet: prepHelmet(h.scene), driver: prepDriver(d.scene), crew: cr ? prepDriver(cr.scene) : null }; })
-    .then(() => (typeof CAR27_DATA === 'undefined' || !GFX.models ? null : Promise.all(['hq', 'game'].map((k) => fetch(CAR27_DATA[k]).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => L.parse(b, '', ok, no))).then(plain))).then(([hq, gm]) => { GFX.models.car27 = { hq: prepCar27(hq.scene), game: prepCar27(gm.scene) }; })))
+    .then(() => (typeof CAR27_DATA === 'undefined' || !GFX.models ? null : Promise.all(['hq', 'game', 'far'].map((k) => fetch(CAR27_DATA[k]).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => L.parse(b, '', ok, no))).then(plain))).then(([hq, gm, fr]) => { GFX.models.car27 = { hq: prepCar27(hq.scene), game: prepCar27(gm.scene), far: prepCar27(fr.scene) }; })))
     .catch((e) => console.warn('driver models unavailable', e));
 }
 // the 2027 car: one geometry per finish (paint, carbon, metal, glass, light), dequantized and baked into the car frame
@@ -2697,6 +2697,47 @@ function shadowGeo(g, cell) {
   }
   SHADOW_GEO.set(g, { cell, geo });
   return geo;
+}
+// ---- far rivals ------------------------------------------------------------------------------------
+// a rival whose details are smaller than a pixel is drawn as two light shapes instead of about fifteen detailed ones: its
+// painted body (the same paint material: the livery is worked out from the position on the car, so it carries over) and
+// one shape with everything else (carbon, metal, glass, lights, wheels) in plain colours, shared by all cars on the same
+// tyres. About 3,500 triangles instead of 33,000. The shapes come from tools/prep_car_far.mjs (within 3 cm of the real ones)
+const FAR_REST = new Map(), FAR_PX = 0.05; // used once a pixel covers more than this (metres)
+// a tyre's average colour ring by ring: v runs across the tyre (see the tyre shapes), u around it
+function tyreRings(map) {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 128; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(map.image, 0, 0, 32, 128);
+  const d = g.getImageData(0, 0, 32, 128).data, col = new THREE.Color();
+  return (v) => { const y = Math.min(127, Math.max(0, Math.round((map.flipY ? 1 - v : v) * 127))), a = [0, 0, 0]; for (let x = 0; x < 32; x++) { const o = (y * 32 + x) * 4; col.setRGB(d[o] / 255, d[o + 1] / 255, d[o + 2] / 255, THREE.SRGBColorSpace); a[0] += col.r / 32; a[1] += col.g / 32; a[2] += col.b / 32; } return a; };
+}
+function farRest(m) {
+  const G = GFX.geo, isTyre = (o) => o.isMesh && (o.geometry === G.tyreF || o.geometry === G.tyreR); let tyre = null; m.wheels[0].traverse((o) => { if (isTyre(o)) tyre = o; });
+  const key = tyre ? tyre.material.uuid : '-'; if (FAR_REST.has(key)) return FAR_REST.get(key);
+  const list = [], paint = (g, f) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(f(i), i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const F = GFX.models.car27.far, RGB = (h, k = 1) => { const c = new THREE.Color(h).multiplyScalar(k); return [c.r, c.g, c.b]; };
+  const looks = { carbon: RGB(0x1c1d20), metal: RGB(0x6c7278), glass: RGB(0x0c0f14), light: RGB(0xff1a1a, 0.6), light2: RGB(0xffffff, 0.35) };
+  for (const k of Object.keys(F)) if (looks[k]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', F[k].attributes.position.clone()); g.setAttribute('normal', F[k].attributes.normal.clone()); g.setIndex(F[k].index.clone()); list.push(paint(g, () => looks[k])); }
+  // the wheels: a 14-sided tyre with the real one's rings of colour (the compound's band too) and a rim face
+  m.body.updateWorldMatrix(true, false); const inv = m.body.matrixWorld.clone().invert(), ring = tyre && tyreRings(tyre.material.map), rim = RGB(0x33363b);
+  for (const w of m.wheels) { w.updateWorldMatrix(true, true); w.traverse((o) => { if (!isTyre(o)) return;
+    const g0 = o.geometry; if (!g0.boundingBox) g0.computeBoundingBox(); const R = g0.boundingBox.max.x, h = g0.boundingBox.max.z, p0 = g0.attributes.position; let r0 = R; for (let i = 0; i < p0.count; i++) r0 = Math.min(r0, Math.hypot(p0.getX(i), p0.getY(i)));
+    const q = (R - r0) / 3, prof = [[0.001, h - 0.05, null], [r0, h - 0.03, null], [r0 + q, h, 0.233], [r0 + 2 * q, h, 0.117], [R - 0.012, h - 0.012, 0.36], [R, 0, 0.5], [R - 0.012, 0.012 - h, 0.64], [r0, 0.03 - h, 0.7]];
+    const g = new THREE.LatheGeometry(prof.map(([r, z]) => new THREE.Vector2(r, z)), 14).rotateX(Math.PI / 2), np = prof.length; g.deleteAttribute('uv'); const cols = prof.map(([, , v]) => (v === null ? rim : ring ? ring(v) : RGB(0x101012)));
+    list.push(paint(g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)), (i) => cols[i % np])); }); }
+  const geo = mergeGeometries(list, false); list.forEach((g) => g.dispose()); FAR_REST.set(key, geo); return geo;
+}
+// give a rival its light stand-in (hidden until it is far away)
+function addFarCar(m) {
+  const F = GFX.models && GFX.models.car27 && GFX.models.car27.far; if (!F || !F.paint || !m.modelBody) return;
+  GFX.farMat = GFX.farMat || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.1 });
+  const paint = new THREE.Mesh(F.paint, m.modelBody.material), rest = new THREE.Mesh(farRest(m), GFX.farMat);
+  for (const o of [paint, rest]) { o.visible = false; o.castShadow = o.receiveShadow = true; m.body.add(o); }
+  m.farCar = { paint, rest, on: false, hide: [...m.modelBody.userData.parts, ...m.wheels.map((w) => w.parent)] };
+}
+function showFarCar(m, on) {
+  const F = m.farCar; if (F.on === on) return; F.on = on;
+  if (on) { F.paint.material = m.modelBody.material; F.rest.geometry = farRest(m); } // (other tyres since the last time)
+  F.paint.visible = F.rest.visible = on; for (const o of F.hide) o.visible = !on;
 }
 // merge the still parts under root that look the same (same kind of material, colour, finish, texture) into one mesh per
 // look, keeping the real materials: the player's steering wheel was ~50 draws (each button had its own copy of the same
