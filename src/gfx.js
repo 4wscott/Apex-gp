@@ -151,7 +151,7 @@ function applyHQTextures(tx) {
   for (const k of Object.keys(PHOTO_TEX)) {
     const t = tx[k]; if (!t) continue;
     const img = new Image(); img.decoding = 'async';
-    img.onload = () => { for (const u of [t, ...(CLONES.get(t) || [])]) { u.dispose(); u.image = img; u.anisotropy = GFX.maxAniso; u.needsUpdate = true; } };
+    img.onload = () => { for (const u of [t, ...(CLONES.get(t) || [])]) { u.dispose(); u.image = img; u.anisotropy = Math.min(GFX.maxAniso, u.userData.maxAniso || 16); u.needsUpdate = true; } };
     img.src = 'hq/' + k + '.jpg';
   }
 }
@@ -767,7 +767,7 @@ function splitBig(world, T) {
     }
     o.parent.remove(o);
   }
-  const N = 16, cell = 320;
+  const N = PHONE_GFX ? 10 : 16, cell = 320; // (longer stretches on phones: fewer draws)
   for (const o of list) {
     const g = o.geometry, nTri = (g.index ? g.index.count : g.attributes.position.count) / 3;
     if (nTri < 3000 || g.groups.length > 1 || g.morphAttributes.position) continue;
@@ -834,7 +834,7 @@ function chunkInstances(world) {
 function staticBatch(world, T) {
   splitBig(world, T); chunkInstances(world);
   world.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(world.matrixWorld).invert(), groups = new Map(), step = 6, N = 24, v = new THREE.Vector3();
+  const inv = new THREE.Matrix4().copy(world.matrixWorld).invert(), groups = new Map(), step = 6, N = PHONE_GFX ? 14 : 24, v = new THREE.Vector3();
   const near = (x, y) => { let bi = 0, bd = Infinity; for (let i = 0; i < T.n; i += step) { const d = (T.px[i] - x) ** 2 + (T.py[i] - y) ** 2; if (d < bd) { bd = d; bi = i; } } return { i: bi, d: Math.sqrt(bd) }; };
   const meshes = [];
   world.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) meshes.push(o); });
@@ -870,7 +870,7 @@ function buildWorld(T, themeKey, quality) {
   const add = (geo, mat, o = {}) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = o.rs !== false; m.castShadow = !!o.cs; world.add(m); return m; };
   const desert = themeKey === 'desert', street = themeKey === 'street';
   // animated crowd: the texture's people bob and wave (two frames offset per column), more when cars pass
-  Crowd.spots = []; Crowd.list = []; GFX.farCells = [];
+  Crowd.spots = []; Crowd.list = []; GFX.farCells = []; GFX.treeLod = null;
   const crowdMat = crowdMaterial(tx.crowd);
   GFX.crowdMat = crowdMat;
   const groundAlb = desert ? tx.sand : tx.grass, groundN = desert ? tx.sandN : tx.grassN;
@@ -890,7 +890,7 @@ function buildWorld(T, themeKey, quality) {
     return Math.max(h, th.water ? -14 : -0.15);
   };
   // a grid that is fine round the circuit (8 m; 16 m on Smooth, 20 m on Lite) and coarse far out: one mesh, no seams
-  const sp = [20, 16, 8, 8][quality], pad = 260; // Lite keeps about the old grid's size (memory); the road itself is its own mesh
+  const sp = (PHONE_GFX ? [20, 16, 12, 8] : [20, 16, 8, 8])[quality], pad = 260; // Lite keeps about the old grid's size (memory); the road itself is its own mesh
   const axis = (lo, hi, c) => { const L0 = c - size / 2, L1 = c + size / 2, Ni = clamp(Math.round((hi - lo) / sp), 40, 320), No = quality >= 2 ? 30 : 16, a = [];
     for (let k = 0; k < No; k++) a.push(L0 + ((lo - L0) * k) / No); for (let k = 0; k <= Ni; k++) a.push(lo + ((hi - lo) * k) / Ni); for (let k = 1; k <= No; k++) a.push(hi + ((L1 - hi) * k) / No); return a; };
   const xs = axis(b.minX - pad, b.maxX + pad, cx), zs = axis(-b.maxY - pad, -b.minY + pad, -cy), Nx = xs.length, Nz = zs.length;
@@ -946,8 +946,13 @@ function buildWorld(T, themeKey, quality) {
   tg.setIndex(tidx); tg.computeVertexNormals();
   const groundMat = new THREE.MeshStandardMaterial({ map: groundAlb, normalMap: groundN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95, vertexColors: true });
   antiTile(groundMat);
+  // phones: the ground fills much of the screen and reads four pictures for every pixel, each up to 16 times at the full
+  // sharpness setting. Grass seen from a few metres up looks the same at 4
+  if (PHONE_GFX) for (const t of [groundAlb, groundN]) { t.userData.maxAniso = 4; if (t.anisotropy > 4) { t.anisotropy = 4; t.needsUpdate = true; } }
   // cut into 400 m tiles round the circuit and 8 slices of the far land (see splitBig): what's behind the camera isn't drawn
-  add(tg, groundMat).userData.splitKey = (x, z) => (Math.abs(x - cx) < R0 && Math.abs(z + cy) < R0 ? Math.floor(x / 400) + ',' + Math.floor(z / 400) : 'far' + Math.floor((Math.atan2(z + cy, x - cx) / (Math.PI * 2) + 0.5) * 8) % 8);
+  // (800 m on phones: half the draws). Drawn after everything that stands or lies on it, so what is hidden is never shaded
+  const tile = PHONE_GFX ? 800 : 400, land = add(tg, groundMat); land.renderOrder = 5;
+  land.userData.splitKey = (x, z) => (Math.abs(x - cx) < R0 && Math.abs(z + cy) < R0 ? Math.floor(x / tile) + ',' + Math.floor(z / tile) : 'far' + Math.floor((Math.atan2(z + cy, x - cx) / (Math.PI * 2) + 0.5) * 8) % 8);
   if (th.water) {
     const water = add(new THREE.PlaneGeometry(size * 2, size * 2), new THREE.MeshPhysicalMaterial({ color: 0x174256, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04 }), { rs: false });
     water.rotation.x = -Math.PI / 2; water.position.set(cx, -1.0, -cy);
@@ -1039,7 +1044,8 @@ function buildWorld(T, themeKey, quality) {
     const fenceMat = new THREE.MeshStandardMaterial({ map: rep(tx.fence, 1, 1), alphaTest: 0.25, alphaToCoverage: true, // soft mesh edges with multisampling (less shimmer)
     side: THREE.DoubleSide, roughness: 0.4, metalness: 0.8 });
     // posts with an arm at the top leaning toward the track, which carries the angled top section of the fence
-    const postGeo = mergeGeos([new THREE.CylinderGeometry(0.05, 0.06, 3.6, 6).translate(0, 2.85, 0), new THREE.CylinderGeometry(0.04, 0.045, 1.15, 5).translate(0, 0.575, 0).rotateZ(-0.66).translate(0, 4.62, 0)]);
+    const pn = PHONE_GFX ? 4 : 6, open = PHONE_GFX; // phones: four sides and no end caps (smooth shading keeps them round; nearly a thousand are in view)
+    const postGeo = mergeGeos([new THREE.CylinderGeometry(0.05, 0.06, 3.6, pn, 1, open).translate(0, 2.85, 0), new THREE.CylinderGeometry(0.04, 0.045, 1.15, open ? 4 : 5, 1, open).translate(0, 0.575, 0).rotateZ(-0.66).translate(0, 4.62, 0)]);
     const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x6d7278, metalness: 0.8, roughness: 0.4 }), Math.ceil(n / 2) * 2 + 8);
     let pk = 0;
     for (const [off, side] of [[T.wallL, 1], [T.wallR, -1]]) {
@@ -1314,8 +1320,9 @@ function buildWorld(T, themeKey, quality) {
       });
       crown.count = trunk.count = k; crown.castShadow = quality >= 2; crown.receiveShadow = true; trunk.castShadow = quality >= 3;
       world.add(crown, trunk);
+      if (PHONE_GFX && k) treeSwap(kind, crown, trunk, k, far);
     });
-    if (far.length) world.add(treeBillboards(far));
+    if (far.length) { const bb = treeBillboards(far); world.add(bb); if (GFX.treeLod) GFX.treeLod.bb = bb; }
   }
   // grass tufts on the verges and just beyond the barriers
   const nGrass = desert || street ? 0 : [0, 7000, 18000, 32000][quality];
@@ -1738,10 +1745,13 @@ function treeImpostors() {
 }
 function treeBillboards(list) {
   const I = treeImpostors(), quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-  const mat = new THREE.MeshLambertMaterial({ map: I.tex, alphaTest: 0.45, side: THREE.DoubleSide }); // simple lighting, no shadows: they are far away
+  // simple lighting, no shadows: they are far away (on phones the same finish as the 3D trees, which they stand in for)
+  const mat = PHONE_GFX ? new THREE.MeshStandardMaterial({ map: I.tex, alphaTest: 0.32, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95, envMapIntensity: 0.3 }) : new THREE.MeshLambertMaterial({ map: I.tex, alphaTest: 0.45, side: THREE.DoubleSide });
+  mat.userData.swap = { value: new THREE.Vector4(0, 0, 0, 0) }; // (x, z, distance: inside it, the trees that have a 3D version stand aside for it; see treeSwap)
   mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'attribute float aCell;\n' + sh.vertexShader
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\n vMapUv = vec2((uv.x + aCell) / 3.0, uv.y);')
+    sh.uniforms.uSwap = mat.userData.swap;
+    sh.vertexShader = 'attribute float aCell; uniform vec4 uSwap;\n' + sh.vertexShader
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\n vMapUv = vec2((uv.x + mod(aCell, 4.0)) / 3.0, uv.y);')
       .replace('#include <project_vertex>', `
         vec3 ip = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         vec3 toCam = cameraPosition - ip; toCam.y = 0.0; toCam = normalize(toCam + vec3(1e-4, 0.0, 0.0));
@@ -1749,19 +1759,57 @@ function treeBillboards(list) {
         vec3 wp = ip + right * position.x * length(instanceMatrix[0].xyz) + vec3(0.0, position.y * length(instanceMatrix[1].xyz), 0.0);
         vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-        vNormal = normalize((viewMatrix * vec4(normalize(toCam + vec3(0.0, 0.8, 0.0)), 0.0)).xyz);`);
+        if (aCell > 3.5 && distance(ip.xz, uSwap.xy) < uSwap.z) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vNormal = normalize((viewMatrix * vec4(normalize(${PHONE_GFX ? 'right * (uv.x - 0.5) * 2.4 + toCam * 0.55 + vec3(0.0, (uv.y - 0.55) * 1.8 + 0.35, 0.0)' : 'toCam + vec3(0.0, 0.8, 0.0)'}), 0.0)).xyz);`);
+    // phones: these stand next to 3D trees of the same kind, so they are lit like them: round (not flat), with the sun
+    // shining through the leaves and the soft light of the sky
+    if (PHONE_GFX) sh.fragmentShader = sh.fragmentShader
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;'))
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      #if NUM_DIR_LIGHTS > 0
+        reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * max(0.0, -dot(normal, directionalLights[0].direction)) * 0.55 * vec3(0.95, 1.05, 0.7);
+        // the leaves at the back of a real crown show through its gaps, and the sun is on them when it isn't on the front
+        reflectedLight.directDiffuse += directionalLights[0].color * (diffuseColor.rgb * 0.2 + 0.006);
+      #endif`);
   };
-  mat.customProgramCacheKey = () => 'treeBillboard';
+  mat.customProgramCacheKey = () => 'treeBillboard' + (PHONE_GFX ? '3' : '');
   const inst = new THREE.InstancedMesh(quad, mat, list.length), cell = new Float32Array(list.length);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
   list.forEach((t, k) => {
     const sz = I.size[t.kind]; p.set(t.x, t.y, t.z); s.set(sz.w * t.sxz, sz.h * t.sy, 1); m4.compose(p, q, s); inst.setMatrixAt(k, m4);
-    inst.setColorAt(k, t.col); cell[k] = I.kinds.indexOf(t.kind);
+    inst.setColorAt(k, t.col); cell[k] = I.kinds.indexOf(t.kind) + (t.swap ? 4 : 0);
   });
   quad.setAttribute('aCell', new THREE.InstancedBufferAttribute(cell, 1));
   inst.frustumCulled = false; inst.receiveShadow = false;
   return inst;
 }
+// phones: a tree near the track is 3D only while it is near the camera; further away it is the same flat picture as the
+// distant trees (each real tree is about 140 triangles of overlapping see-through leaves). TreeLod.update, once a frame,
+// refills the 3D sets with the trees in range whenever the camera has moved a few metres
+function treeSwap(kind, crown, trunk, n, far) {
+  const L = (GFX.treeLod = GFX.treeLod || { sets: [], bb: null, x: 1e9, z: 1e9, d: 0 }), M = crown.instanceMatrix.array.slice(0, n * 16), C = crown.instanceColor.array.slice(0, n * 3);
+  for (let i = 0; i < n; i++) far.push({ kind, x: M[i * 16 + 12], y: M[i * 16 + 13], z: M[i * 16 + 14], sxz: Math.hypot(M[i * 16], M[i * 16 + 1], M[i * 16 + 2]), sy: Math.hypot(M[i * 16 + 4], M[i * 16 + 5], M[i * 16 + 6]), col: new THREE.Color(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]), swap: true });
+  for (const o of [crown, trunk]) { o.frustumCulled = false; o.userData.dynamic = o.userData.heavy = true; o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
+  crown.instanceColor.setUsage(THREE.DynamicDrawUsage); L.sets.push({ crown, trunk, M, C, n });
+}
+const TreeLod = {
+  update(cam, height) {
+    const L = GFX.treeLod; if (!L || !L.bb) return;
+    // the distance where a 20 m tree is about 70 pixels tall (further with a long lens): about 130 m on a phone
+    const e = cam.matrixWorld.elements, x = e[12], z = e[14], d = clamp((20 * height) / (2 * Math.tan((cam.fov * Math.PI) / 360)) / 70, 110, 1500);
+    if ((x - L.x) ** 2 + (z - L.z) ** 2 < 49 && Math.abs(d - L.d) < L.d * 0.08) return;
+    L.x = x; L.z = z; L.d = d; L.bb.material.userData.swap.value.set(x, z, d, 0); const d2 = d * d;
+    for (const S of L.sets) {
+      const { M, C, n, crown, trunk } = S, A = crown.instanceMatrix.array, B = trunk.instanceMatrix.array, K = crown.instanceColor.array; let k = 0;
+      for (let i = 0; i < n; i++) {
+        const o = i * 16; if ((M[o + 12] - x) ** 2 + (M[o + 14] - z) ** 2 >= d2) continue;
+        for (let j = 0; j < 16; j++) A[k * 16 + j] = B[k * 16 + j] = M[o + j]; for (let j = 0; j < 3; j++) K[k * 3 + j] = C[i * 3 + j]; k++;
+      }
+      crown.count = trunk.count = k; crown.visible = trunk.visible = k > 0;
+      for (const a of [crown.instanceMatrix, trunk.instanceMatrix, crown.instanceColor]) { a.clearUpdateRanges(); a.addUpdateRange(0, k * a.itemSize); a.needsUpdate = true; }
+    }
+  },
+};
 // gentle wind sway, stronger with height above the ground. Options: translucent (light through the leaves: a leaf
 // with the sun behind it glows instead of going black) and lean (palms: each one leans its own way, from a hash of
 // its position, so no two stand alike; the trunk and its crown use the same hash)
@@ -1860,6 +1908,7 @@ function buildSky(themeKey, sunDir) {
         vec3 col = mix(vec3(0.66,0.71,0.80), vec3(1.0,0.99,0.97), lit) * (bright + sunGlow * bright); // white tops, soft blue-grey undersides
         gl_FragColor = vec4(col, c * smoothstep(0.005, 0.18, d.y) * 0.95); }`,
   });
+  group.children[0].renderOrder = 6; // behind everything solid: drawn last of all, only where nothing covers it
   const clouds = new THREE.Mesh(new THREE.SphereGeometry(15000, 48, 24), cloudMat); clouds.renderOrder = -1;
   group.add(clouds); group.userData.clouds = cloudMat;
   return group;

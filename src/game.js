@@ -58,7 +58,7 @@ const App = {
       for (const o of SHADOW_SWAP) if (o.castShadow && o.parent) { const g = shadowGeo(o.geometry, cell); if (g) { sw.push(o, o.geometry); o.geometry = g; } }
       try { smr(lights, scene, cam); } finally { for (let i = 0; i < sw.length; i += 2) sw[i].geometry = sw[i + 1]; }
     }; }
-    GFX.maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), [2, 4, 16, 16][settings.quality] || 16); // fewer texture samples on Low/Medium
+    GFX.maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), (IS_TOUCH ? [2, 4, 8, 16] : [2, 4, 16, 16])[settings.quality] || 16); // fewer texture samples on Low/Medium
     GFX.tex = makeTextures();
     GFX.geo = makeCarGeometries();
     GFX.wind = { value: 0 };
@@ -1084,7 +1084,7 @@ const App = {
     const S = this.session; if (!S) return;
     const P = S.race.player;
     if (['touch', 'touchSteer', 'touchLayout', 'touchSize', 'analogPedals', 'autoGear', 'aeroAuto'].includes(key)) this.setupTouch(false);
-    else if (key === 'quality') { GFX.maxAniso = Math.min(this.renderer.capabilities.getMaxAnisotropy(), [2, 4, 16, 16][settings.quality] || 16); this.setupComposer(); this.resize(); this.setupRealism(P); this.setupMirrors(P); this.loadHQ(); if (settings.quality === 0) liteMaterials(this.worldRoot); }
+    else if (key === 'quality') { GFX.maxAniso = Math.min(this.renderer.capabilities.getMaxAnisotropy(), (IS_TOUCH ? [2, 4, 8, 16] : [2, 4, 16, 16])[settings.quality] || 16); this.setupComposer(); this.resize(); this.setupRealism(P); this.setupMirrors(P); this.loadHQ(); if (settings.quality === 0) liteMaterials(this.worldRoot); }
     else if (key === 'mirrors') this.setupMirrors(P);
     else if (key === 'ao') { this.setupComposer(); this.resize(); }
     else if (key === 'mouseSteer') MouseWheel.show(!this.touchOn);
