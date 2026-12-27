@@ -1771,6 +1771,7 @@ const Hud = {
     hudEl('#h-aero').classList.toggle('avail', !P.aeroX && race.track.aeroZone[P.idx] === 1);
     hudHidden('#h-ot', !P.overtakeAvail); hudEl('#h-ot').classList.toggle('on', P.overtakeOn);
     hudText('#h-tc', ['Off', 'Med', 'Full'][P.assist.tc]); hudText('#h-abs', P.assist.abs ? 'On' : 'Off');
+    hudHidden('#h-fuelw', !race.fuelStart); if (race.fuelStart) hudText('#h-fuel', Math.round(P.fuel) + ' kg'); // races only: practice and qualifying run light
     const tcol = (t) => (t < 80 ? '#4aa3ff' : t > 118 ? '#ff4d4d' : '#2bd46a');
     hudStyle('#h-tf', 'background', tcol(P.tempF)); hudStyle('#h-tr', 'background', tcol(P.tempR));
     hudText('#h-tft', P.tempF.toFixed(0) + '°'); hudText('#h-trt', P.tempR.toFixed(0) + '°');

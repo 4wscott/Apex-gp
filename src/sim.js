@@ -2,6 +2,10 @@
 // Pure JS, no rendering. Coordinates are 2D metres (x, y), heading h in
 // radians (CCW), forward = (cos h, sin h), left = (-sin h, cos h).
 const G = 9.81, RHO = 1.225;
+// race fuel: cars start a race with this much (kg; the rules allow 110) and burn it off by the flag. Weight costs time,
+// about 0.3 s a lap for every 10 kg, so a full car is some 3 s a lap slower than an empty one; practice and qualifying
+// run light. A short race burns a whole Grand Prix's fuel, the way it wears a whole race's tyres
+const FUEL_RACE = 100;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const lerp = (a, b, t) => a + (b - a) * t;
 function mulberry32(a) {
@@ -147,7 +151,7 @@ function buildTrack(spec) {
   // hills, crests and banking: worked out against the flat racing speeds (to ease crests that would be too sharp),
   // then the speeds are worked out again on the real road
   computeElevation(T);
-  if (T.hasElev) { const sp = T.speedProfile(1.5, 4.4, 800, 720e3, 1.45); T.lineV = sp.v; T.lineVf = sp.vf; }
+  if (T.hasElev) { const sp = T.speedProfile(1.5, 4.4, 800, 720e3, 1.45); T.lineV = sp.v; T.lineVf = sp.vf; T.lineVH = T.speedProfile(1.5, 4.4, 800 + FUEL_RACE, 720e3, 1.45).v; }
   computeZones(T);
   return T;
 }
@@ -336,7 +340,7 @@ function computeRacingLine(T) {
   for (let i = 0; i < n; i++) { const b = (i + 1) % n; T.dsL[i] = Math.hypot(lx[b] - lx[i], ly[b] - ly[i]); }
   T.speedProfile = (mu, ClA, m, Pmax, CdA) => speedProfile(T, mu, ClA, m, Pmax, CdA);
   const sp = T.speedProfile(1.5, 4.4, 800, 720e3, 1.45);
-  T.lineV = sp.v; T.lineVf = sp.vf;
+  T.lineV = sp.v; T.lineVf = sp.vf; T.lineVH = T.speedProfile(1.5, 4.4, 800 + FUEL_RACE, 720e3, 1.45).v; // (and with a full tank)
 }
 
 function speedProfile(T, mu, ClA, m, Pmax, CdA) {
@@ -448,7 +452,7 @@ function asFloats(o, keys) { for (const k of keys) { const v = o[k]; if (typeof 
 const floats4 = (v) => { const a = [0.5, 0.5, 0.5, 0.5]; a.fill(v); return a; }; // [v, v, v, v] that can hold fractions without changing kind
 const CAR_FLOATS = ['x', 'y', 'h', 'd', 's', 'dist', 'lastS', 'vx', 'vy', 'r', 'ay', 'axS', 'delta', 'throttle', 'brake', 'rpm', 'soc', 'shiftTimer', 'stopT',
   'tempF', 'tempR', 'wear', 'slipF', 'slipR', 'wheelAng', 'tow', 'dirty', 'simT', 'z', 'slopeL', 'slopeT', 'loadK', 'FyRprev', 'ayR', 'frontSat', 'rearSat',
-  'steerTq', 'impact', 'impactPeak', 'kerbHit', 'gripWet', 'dmgPace', 'dmgPull', 'incT', 'lastBrush', 'scrapeT', 'tyreSave', 'lapStart', 'sectorStart', 'finishTime', 'formStill', 'weave'];
+  'steerTq', 'impact', 'impactPeak', 'kerbHit', 'gripWet', 'dmgPace', 'dmgPull', 'incT', 'lastBrush', 'scrapeT', 'tyreSave', 'lapStart', 'sectorStart', 'finishTime', 'formStill', 'weave', 'fuel'];
 const AI_FLOATS = ['lat', 'latT', 'stuckT', 'react', 'pace', 'noise', 'noiseT', 'defT', 'errT', 'errK', 'slideT', 'yieldT', 'aggr', 'composure'];
 const ONES4 = Object.freeze([1, 1, 1, 1]); // undamaged corners (read only)
 const BY_GRID = (a, b) => a.gridPos - b.gridPos, BY_ROAD = (a, b) => (a.dnf ? 1 : 0) - (b.dnf ? 1 : 0) || b.dist - a.dist; // running order
@@ -474,7 +478,7 @@ class Car {
     // career car development (levels 0-5 each)
     const up = opts.upgrades;
     if (up) { p.Pice *= 1 + 0.006 * (up.power || 0); p.ClA *= 1 + 0.006 * (up.aero || 0); p.mu *= 1 + 0.004 * (up.grip || 0); }
-    this.p = p;
+    this.p = p; this.mDry = p.m; // (the mass the car steps with is this plus the fuel on board)
     this.isPlayer = !!opts.player;
     this.assist = opts.assist || { tc: 2, abs: true, autoGear: true };
     this.compound = opts.compound || 'M';
@@ -561,12 +565,14 @@ class Car {
     this.scrapeT = (this.scrapeT || 0) + dt; if (this.scrapeT > 0.6) { this.scrapeT = 0; this.dmgNews = { part: 'scrape', vn: spd }; }
     this.checkDnf();
   }
+  // the racing-line speed at point j for this car's fuel load (the profiles for an empty and a full tank, blended)
+  lineSpeed(j) { const T = this.track, v = T.lineV[j]; return this.fuel > 0 && T.lineVH ? v + (T.lineVH[j] - v) * (this.fuel / FUEL_RACE) : v; }
   reset() {
     this.x = 0; this.y = 0; this.h = 0; this.vx = 0; this.vy = 0; this.r = 0; this.delta = 0;
     this.gear = 1; this.rpm = 4000; this.shiftTimer = 0; this.soc = SOC_MAX * 0.8; this.ersMode = 1;
     this.bias = 0.56; this.aeroX = false; this.aeroReq = false; this.overtakeAvail = false; this.overtakeOn = false;
     this.idx = 0; this.d = 0; this.s = 0; this.dist = 0; this.lastS = 0;
-    this.tempF = 78; this.tempR = 80; this.wear = 0; this.dmg = freshDamage(); this.dnf = null; this.parked = false;
+    this.tempF = 78; this.tempR = 80; this.wear = 0; this.dmg = freshDamage(); this.dnf = null; this.parked = false; this.fuel = 0;
     this.throttle = 0; this.brake = 0; this.axS = 0; this.ay = 0; this.surface = 'tarmac';
     this.slipF = 0; this.slipR = 0; this.lockF = false; this.lockR = false; this.spin = false;
     this.wheelAng = 0; this.tow = 0; this.dirty = 0; this.impact = 0; this.kerbHit = 0; this.harvesting = false;
@@ -600,6 +606,7 @@ class Car {
 
   step(dt, inp) {
     const p = this.p, T = this.track; this.simT = (this.simT || 0) + dt;
+    p.m = this.mDry + this.fuel; // the fuel on board is weight to accelerate, brake and turn (downforce doesn't grow with it)
     this.locate(false);
     // --- the road under the car: gravity along its slope, and how hard it presses up (a crest lightens the car, a
     // compression squeezes it, a banked turn holds it)
@@ -641,7 +648,7 @@ class Car {
       const n = T.n, D = 26; // a gentle 2.6 g: leaves margin, the player can always brake harder
       let need = 0;
       for (let k = 2; k < 90; k += 3) {
-        const j = (this.idx + k) % n, dist = k * T.ds, allow = Math.sqrt(T.lineV[j] * T.lineV[j] * 1.04 + 2 * D * dist);
+        const j = (this.idx + k) % n, dist = k * T.ds, vl = this.lineSpeed(j), allow = Math.sqrt(vl * vl * 1.04 + 2 * D * dist);
         if (vxa > allow) need = Math.max(need, clamp((vxa - allow) / 5, 0.35, 1));
       }
       if (need > brk) { brk = need; thr = 0; }
@@ -1127,7 +1134,7 @@ class AIDriver {
     this.noiseT -= dt; if (this.noiseT < 0) { this.noiseT = 2 + this.rng() * 3; this.noise = (this.rng() - 0.5) * 0.012; }
     const look = Math.round((v * 0.25) / T.ds) + 2;
     let vT = Infinity;
-    for (let m = 0; m <= look; m += 2) vT = Math.min(vT, T.lineV[(c.idx + m) % n]);
+    for (let m = 0; m <= look; m += 2) vT = Math.min(vT, c.lineSpeed((c.idx + m) % n)); // (slower with a full tank)
     vT *= this.pace * (1 + this.noise) * (race ? race.aiPace : 1) * (this.cool ? 0.7 : 1);
     vT *= 1 - Math.min(0.15, Math.abs(this.lat) * 0.012);
     // following: brake early enough not to run into the car ahead (bumper gap, closing speed, the braking it has)
@@ -1319,6 +1326,8 @@ class Race {
     if (this.weather === 'wet' && !COMPOUNDS[opts.compound]?.wet) this.player.compound = 'I';
     // short races wear tyres faster so strategy still matters (a soft lasts roughly half a race)
     this.wearMul = this.mode === 'race' && !this.quali ? clamp(58 / this.laps, 1, 12) : 1;
+    this.fuelStart = this.mode === 'race' && !this.quali ? FUEL_RACE : 0; this.raceLen = this.laps * T.length;
+    for (const c of this.cars) c.fuel = this.fuelStart;
     this.twoCompounds = this.mode === 'race' && !this.quali && this.laps >= 8; // F1 rule: use two different dry compounds
     const prng = mulberry32(hashStr(T.spec.id) ^ this.laps * 977);
     this.cars.forEach((c) => { c.wearMul = this.wearMul; c.pitReq = null; c.pit = null; c.stops = 0; c.planLap = Math.round(this.laps * (0.3 + prng() * 0.35)); c.wetBias = (prng() - 0.5) * 0.12; c.stratAggr = prng(); });
@@ -1685,6 +1694,7 @@ class Race {
       if (c.parked) { c.vx = c.vy = c.r = 0; c.throttle = 0; c.brake = 1; continue; }
       if (c.dnf && !c.pit) { this.retireStep(c, dt); continue; }
       if (c.dnf && c.pit && c.pit.phase !== 'in' && c.pit.phase !== 'queue') { this.announceDnf(c); c.pit.phase = 'parked'; c.parked = true; c.parkedAt = this.time; c.vx = 0; continue; } // retires in the pit box (out of its team-mate's way)
+      if (this.fuelStart) c.fuel = this.fuelStart * Math.max(0.02, 1 - clamp(c.dist / this.raceLen, 0, 1)); // burned as the race goes, a couple of kg left at the flag
       if (form) { /* no pit stops or engineer calls on the formation lap */ } else if (c !== this.player) this.aiPitDecision(c); else if (!this.online) this.engineer(c);
       if (c.pit || this.pitEntry(c)) { this.pitStep(c, dt); continue; }
       c.step(dt, inputs[i]);
