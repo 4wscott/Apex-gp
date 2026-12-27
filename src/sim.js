@@ -766,7 +766,11 @@ class Car {
     this.absAct = false; this.tcAct = false; // ABS or traction control working this step (trigger rumble, the HUD)
     if (this.assist.abs) {
       if (Math.abs(FxF) > capF * lgF * 0.96) { FxF = Math.sign(FxF) * capF * lgF * 0.96; this.absAct = true; }
-      if (FxR < 0 && -FxR > capR * lgR * 0.96) { FxR = -capR * lgR * 0.96; this.absAct = true; }
+      // the rear gives up braking for the cornering force it is carrying, as a road car's ABS does: braking at its limit
+      // it has almost no sideways grip left, and a little steering on the brakes spun the car (with stability control on,
+      // too). Now asking too much of the tyres on the brakes makes the car run wide, as a real one does
+      const latUseR = Math.min(Math.abs(this.FyRprev || 0), capR * 0.97), limR = Math.sqrt(capR * capR - latUseR * latUseR) * lgR * 0.96;
+      if (FxR < 0 && -FxR > limR) { FxR = -limR; this.absAct = true; }
     }
     const tc = this.assist.tc; // 0 off, 1 medium, 2 full
     if (tc > 0 && FxR > 0) {
@@ -1114,6 +1118,9 @@ class AIDriver {
     const kap = T.lineK[j0];
     const sl = Math.abs(c.slipR) > 0.05 ? c.slipR - Math.sign(c.slipR) * 0.05 : 0;
     let delta = Math.atan(c.p.L * kap) + 0.0007 * v * v * kap + 0.8 * hErrL + Math.atan((0.9 * eLat) / (v + 4)) + clamp(sl, -0.3, 0.3) * 0.9;
+    // a driver doesn't wind on lock past the grip: the front tyres are kept near the slip angle where they grip best (more
+    // only scrubs them and the car runs wide), and in a slide they point where the front of the car is going
+    if (v > 8 && c.p._aPkF) { const bF = Math.atan2(c.vy + c.p.a * c.r, Math.max(c.vx, 1.5)), w = c.p._aPkF * 1.15; delta = clamp(delta, bF - w, bF + w); }
     inp.steer = clamp(delta / c.p.maxSteer, -1, 1);
 
     // speed target from the profile, with traffic and per-corner variation
