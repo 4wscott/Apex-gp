@@ -409,6 +409,7 @@ const CAR_BASE = {
   ClA: 4.4, CdA: 1.45, aeroBal: 0.41, mu: 1.78, muR: 1.06,
   Pice: 400e3, Pers: 350e3, brakeMax: 42000, maxSteer: 0.32, steerRate: 1.6,
   rr: 0.012, BF: 14, CF: 1.5, BR: 17, CR: 1.3, wheelR: 0.36,
+  slideK: 0.28, slideA0: 0.14, slideA1: 0.36, // grip lost in a big slide (see the tyre forces)
   // lateral load transfer: track width, the front's share of the roll stiffness (springs and anti-roll bars set it), how
   // fast the body rolls into a corner, and how much grip a tyre loses as its load rises (load sensitivity)
   tw: 1.6, rollF: 0.47, rollTau: 0.09, kLT: 0.12,
@@ -456,6 +457,9 @@ const HOLD_IN_BOX = Object.freeze({ steer: 0, throttle: 0, brake: 1, noReverse: 
 // (the rubber sheds heat fast there, and grip already falls)
 function tempGrip(cp, t) { return (0.86 + 0.14 * Math.exp(-(((t - cp.temp) / 28) ** 2))) * cp.grip; }
 function overHeat(t) { return Math.max(0, t - 125) * 0.08; }
+const smooth01 = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)); // 0..1 with an S-shaped ramp
+// speed along a wall after a contact: friction takes mu times the push into it (J), never reversing the car
+function wallSlide(vt, J, mu) { return Math.sign(vt) * Math.max(0, Math.abs(vt) - mu * J); }
 function freshDamage() { const D = { fwL: 1, fwR: 1, rw: 1, floor: 1, sus: floats4(1), tyre: floats4(1), punct: [0, 0, 0, 0], pu: 1, overRev: 0, noses: 0 }; asFloats(D, ['fwL', 'fwR', 'rw', 'floor', 'pu', 'overRev']); return D; }
 const DNF_SUS = 0.15;
 // the car's outline for wall contact (m, x forward, y left): nose tip, front wing tips, the four tyres' outer edges,
@@ -619,9 +623,12 @@ class Car {
         const grav = (side > 0 ? T.gravelL : T.gravelR)[this.idx];
         const kind = grav ? 'gravel' : T.spec.runoff === 'grass' ? 'grass' : 'runoff';
         this.surface = kind;
-        if (kind === 'gravel') { smu = 0.45; sdrag = 900; bump = 2; }
-        else if (kind === 'grass') { smu = 0.55; sdrag = 220; bump = 1.5; }
-        else { smu = 0.95; }
+        // gravel is there to stop a car (about 1 g of drag at speed, and little grip to steer or brake with); grass is
+        // slippery and soft (about a quarter of a g); asphalt run-off grips, but less than the racing line (dusty, no
+        // rubber laid down). Running wide costs time, as it should: it used to be quicker to never brake and run off
+        if (kind === 'gravel') { smu = 0.4; sdrag = 2700; bump = 2; }
+        else if (kind === 'grass') { smu = 0.45; sdrag = 700; bump = 1.5; }
+        else { smu = 0.85; }
       }
     }
     this.kerbHit = bump;
@@ -641,7 +648,8 @@ class Car {
       this.assisting = need > 0;
     } else this.assisting = false;
     // stability control: rear sliding past a small angle -> trim the throttle (the yaw correction comes after the forces)
-    const stab = this.assist.stab || 0, slideR = Math.abs(this.slipR || 0) - (stab === 2 ? 0.06 : 0.1);
+    // (an AI driver catches a slide the way the lighter setting does, whatever car it drives: its input says so with feel)
+    const stab = Math.max(this.assist.stab || 0, inp.feel || 0), slideR = Math.abs(this.slipR || 0) - (stab === 2 ? 0.06 : 0.1);
     if (stab && slideR > 0 && vxa > 8) thr *= clamp(1 - slideR * (stab === 2 ? 9 : 5), 0.15, 1);
     // damage: what is broken changes the handling only in 'real' mode
     const D = this.dmg, real = this.damageMode === 'real';
@@ -781,7 +789,12 @@ class Car {
     const vxs = Math.max(vxa, 1.5);
     const aF = Math.atan2(this.vy + p.a * this.r, vxs) - deltaW * sgn;
     const aR = Math.atan2(this.vy - p.b * this.r, vxs);
-    const FyF = -latF * Math.sin(p.CF * Math.atan(p.BF * aF)), FyR = -latR * Math.sin(p.CR * Math.atan(p.BR * aR));
+    // past about 8 degrees of slip the tyre is sliding more than gripping: grip falls away (a quarter of it by 20 degrees),
+    // so a car sliding sideways through a corner scrubs off speed and gets harder to hold, instead of drifting round
+    // at nearly full grip. Below that, where a car is driven at the limit, nothing changes
+    const slK = p.slideK || 0, slA0 = p.slideA0 || 0.14, slW = (p.slideA1 || 0.36) - slA0;
+    const gripSlF = 1 - slK * smooth01((Math.abs(aF) - slA0) / slW), gripSlR = 1 - slK * smooth01((Math.abs(aR) - slA0) / slW);
+    const FyF = -latF * gripSlF * Math.sin(p.CF * Math.atan(p.BF * aF)), FyR = -latR * gripSlR * Math.sin(p.CR * Math.atan(p.BR * aR));
     this.slipF = aF; this.slipR = aR; this.FyRprev = FyR;
     // steering torque (the force feedback signal): the front tyres' aligning torque, their lateral force times a trail
     // that collapses as the slip nears the tyre's peak (so the wheel goes light when the front washes out), plus the
@@ -794,21 +807,26 @@ class Car {
     // --- body forces
     const cd = Math.cos(deltaW), sd = Math.sin(deltaW);
     const v = Math.hypot(this.vx, this.vy);
-    const rolling = (p.rr * (FzF + FzR) + sdrag * Math.min(v, 20) / 20 * 3 + (4 - tyreH[0] - tyreH[1] - tyreH[2] - tyreH[3]) * 700) * (vxa > 0.1 ? 1 : 0); // running on a rim drags
-    const Fx = FxF * cd - FyF * sd + FxR - (drag + rolling) * sgn + Fgx;
-    const Fy = FxF * sd + FyF * cd + FyR + Fgy;
+    const rolling = (p.rr * (FzF + FzR) + (4 - tyreH[0] - tyreH[1] - tyreH[2] - tyreH[3]) * 700) * (vxa > 0.1 ? 1 : 0); // running on a rim drags
+    // gravel and grass drag the car against the way it is moving (sideways too): a car sliding in loses its sideways speed
+    // as well, instead of only its forward speed (which swung its path round and spun it on the spot)
+    const sdragK = v > 0.1 ? (sdrag * Math.min(v, 20) / 20 * 3) / v : 0;
+    const Fx = FxF * cd - FyF * sd + FxR - (drag + rolling) * sgn - sdragK * this.vx + Fgx;
+    const Fy = FxF * sd + FyF * cd + FyR - sdragK * this.vy + Fgy;
     // the differential: more locking resists the car turning (stability, understeer on power or on the overrun), less lets
     // it rotate. Relative to the standard setup, so the standard car is unchanged
     const Mdiff = -this.r * (FxR > 0 ? (p.diffOn ?? 0.5) - 0.5 : (p.diffOff ?? 0.5) - 0.5) * Math.abs(FxR) * 0.12;
     const Mz = p.a * (FyF * cd + FxF * sd) - p.b * FyR + Mdiff;
     const ax = Fx / p.m + this.vy * this.r, ay = Fy / p.m - this.vx * this.r;
     const prevVx = this.vx;
-    let Mzs = 0;
+    let Mzs = 0, escBrake = 0;
     if (stab && slideR > 0 && vxa > 8) { // like a road car's ESC: a counter-yaw toward the path the wheels are steering
       const rKin = (this.vx * Math.tan(this.delta)) / p.L;
       Mzs = -(this.r - rKin) * p.Iz * (stab === 2 ? 7 : 3.5) * Math.min(1, slideR * 12);
+      escBrake = Math.abs(Mzs) / (p.tw * 0.5); // it turns the car by braking a wheel, so a caught slide costs speed (not a free drift)
     }
     this.vx += ax * dt; this.vy += ay * dt; this.r += ((Mz + Mzs) / p.Iz) * dt;
+    if (escBrake && this.vx > 0) this.vx = Math.max(0, this.vx - (escBrake / p.m) * dt);
     if (!this.reverse && prevVx > 0 && this.vx < 0 && Fdrive <= 0) this.vx = 0;
     if (this.reverse && prevVx < 0 && this.vx > 0 && revDrive < 0.05) this.vx = 0;
     // low-speed: blend to kinematic model to avoid the singular slip angles
@@ -860,19 +878,23 @@ class Car {
         if (vn > 0) {
           const spd = Math.hypot(wx, wy), glancing = vn < spd * 0.42; // under ~25 degrees: slide along the wall
           const cvn = Math.max(0, wx * nx + wy * ny); // the centre's own approach
+          // friction along the wall: the speed lost along it grows with how hard the car is pushed into it (a scrape
+          // costs a little; a wall can't be used to turn the car round a corner at full speed, which it used to be)
+          const tgx = -ny, tgy = nx;
           if (glancing) {
-            wx -= 1.08 * cvn * nx; wy -= 1.08 * cvn * ny; const scrub = 1 - clamp(vn * 0.015, 0, 0.15); wx *= scrub; wy *= scrub;
-            // the car turns along the wall instead of being kicked back across the track
-            const along = Math.atan2(wy, wx); if (Math.hypot(wx, wy) > 3 && Math.cos(along - this.h) > 0) this.h += angleDiff(along, this.h) * 0.6;
-            this.r *= 0.15;
+            const vt = wx * tgx + wy * tgy, J = 1.1 * cvn, vt2 = wallSlide(vt, J, 0.5);
+            wx += (vt2 - vt) * tgx - J * nx; wy += (vt2 - vt) * tgy - J * ny;
+            // the car turns a little along the wall instead of being kicked back across the track
+            const along = Math.atan2(wy, wx); if (Math.hypot(wx, wy) > 3 && Math.cos(along - this.h) > 0) this.h += angleDiff(along, this.h) * 0.45;
+            this.r *= 0.2;
             this.scrapeDamage(best, spd, dt);
             // a fast glancing hit still hurts the side that touched: counted once per brush with the wall, by sliding speed
             if (this.isPlayer && spd > 25 && (this.lastBrush === undefined || this.simT - this.lastBrush > 0.6)) { this.damageHit(nx * hc + ny * hs, -nx * hs + ny * hc, vn + spd * 0.15, 'wall', best); }
             this.lastBrush = this.simT;
           } else {
-            const hitN = Math.max(cvn, vn * 0.8);
-            wx -= 1.3 * hitN * nx; wy -= 1.3 * hitN * ny;
-            const scrub = 1 - clamp(vn * 0.03, 0, 0.45); wx *= scrub; wy *= scrub;
+            const hitN = Math.max(cvn, vn * 0.8), vt = wx * tgx + wy * tgy, J = 1.3 * hitN, vt2 = wallSlide(vt, J, 0.85); // (a crash: the car crumples and digs in, it doesn't skate off)
+            wx += (vt2 - vt) * tgx - J * nx; wy += (vt2 - vt) * tgy - J * ny;
+            const scrub = 1 - clamp(vn * 0.012, 0, 0.3); wx *= scrub; wy *= scrub;
             // a corner hit turns the car about the contact point (nose-first into a wall swings the tail round), held back
             // so a hit doesn't become an endless spin
             const lever = rx * ny - ry * nx;
@@ -983,7 +1005,7 @@ class AIDriver {
     // composure: how a driver copes with a car right behind (0 cracks, 1 ice cold)
     this.composure = 0.15 + this.rng() * 0.8; this.slideT = 0; this.yieldT = 0;
     this.cool = false; this.squeezed = false; this.emerg = false; this.defSide = 0; // (one shape from the start: see Car)
-    this._inp = { steer: 0.5, throttle: 0.5, brake: 0.5, steerFast: true, noReverse: false }; this._side = []; // reused every call
+    this._inp = { steer: 0.5, throttle: 0.5, brake: 0.5, steerFast: true, noReverse: false, feel: 1 }; this._side = []; // reused every call
     asFloats(this, AI_FLOATS);
   }
   // metres to the next braking zone along the racing line (or far)
@@ -1091,7 +1113,7 @@ class AIDriver {
     const eLat = T.lineO[c.idx] + this.lat - c.d;
     const kap = T.lineK[j0];
     const sl = Math.abs(c.slipR) > 0.05 ? c.slipR - Math.sign(c.slipR) * 0.05 : 0;
-    let delta = Math.atan(c.p.L * kap) + 0.0007 * v * v * kap + 0.8 * hErrL + Math.atan((0.9 * eLat) / (v + 4)) + clamp(sl, -0.25, 0.25) * 0.8;
+    let delta = Math.atan(c.p.L * kap) + 0.0007 * v * v * kap + 0.8 * hErrL + Math.atan((0.9 * eLat) / (v + 4)) + clamp(sl, -0.3, 0.3) * 0.9;
     inp.steer = clamp(delta / c.p.maxSteer, -1, 1);
 
     // speed target from the profile, with traffic and per-corner variation
@@ -1151,8 +1173,13 @@ class AIDriver {
     else if (err > 0) { inp.throttle = clamp(0.55 + err * 0.35, 0, 1); }
     else if (err < -1.2) { inp.brake = clamp(-err * 0.22, 0, 1); }
     else inp.throttle = 0.35;
-    // off-line correction: lift if sliding
+    // off-line correction: lift if sliding, and ease off the brakes (braking takes grip the rear needs to hold the slide)
     if (Math.abs(c.slipR) > 0.08) inp.throttle *= 0.3;
+    if (Math.abs(c.slipR) > 0.1 && v > 8) inp.brake *= clamp(1 - (Math.abs(c.slipR) - 0.1) * 8, 0.3, 1);
+    // understeer: the front tyres well past their peak (worn or hot tyres, a bump, in too fast). Ease off until they bite
+    // again, the way a driver feels the front wash out, instead of holding the speed and running off the outside of the
+    // corner. Only while the rear grips: a lift with the rear already sliding would spin it
+    if (c.frontSat > 1.25 && v > 12 && !form && Math.abs(c.slipR) < 0.06) inp.throttle = Math.min(inp.throttle, 0.15);
     if (this.emerg) { inp.throttle = 0; inp.brake = 1; }
     if (v < 40) inp.throttle = Math.min(inp.throttle, 1 - 0.6 * Math.max(0, Math.abs(inp.steer) - 0.3));
     // active aero / overtake
